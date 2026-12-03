@@ -23,13 +23,40 @@
   },
   "bundle": {
     "active": true,
-    "targets": "all",
+    "targets": [
+      "app",
+      "dmg"
+    ],
     "icon": [
       "icons/32x32.png",
       "icons/128x128.png",
       "icons/128x128@2x.png",
       "icons/icon.icns",
       "icons/icon.ico"
-    ]
+    ],
+    "category": "Education",
+    "shortDescription": "Mandarin PDF reader with click-to-dictionary and Anki export",
+    "copyright": "Dictionary data: CC-CEDICT, CC BY-SA 4.0",
+    "resources": {
+      "../sidecar/dist/midget-mandarin-sidecar/": "sidecar/",
+      "../data/cedict/cedict.sqlite": "cedict.sqlite"
+    },
+    "macOS": {
+      "minimumSystemVersion": "11.0",
+      "dmg": {
+        "windowSize": {
+          "width": 660,
+          "height": 400
+        },
+        "appPosition": {
+          "x": 180,
+          "y": 170
+        },
+        "applicationFolderPosition": {
+          "x": 480,
+          "y": 170
+        }
+      }
+    }
   }
 }

@@ -3,7 +3,7 @@
 //! run automatically, so the database may not exist yet — lookups degrade to
 //! a clear error rather than failing app startup.
 
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use std::sync::Mutex;
 
 use rusqlite::{Connection, OpenFlags};
@@ -11,12 +11,18 @@ use serde::Serialize;
 
 pub struct CedictDb(pub Mutex<Option<Connection>>);
 
-fn cedict_path() -> PathBuf {
-    PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../data/cedict/cedict.sqlite")
+/// Debug builds read the database straight from the repo; release builds read
+/// the copy bundled into the app's resources (tauri.conf.json → bundle.resources).
+fn cedict_path(_resource_dir: &Path) -> PathBuf {
+    if cfg!(debug_assertions) {
+        PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../data/cedict/cedict.sqlite")
+    } else {
+        _resource_dir.join("cedict.sqlite")
+    }
 }
 
-pub fn open() -> Option<Connection> {
-    let path = cedict_path();
+pub fn open(resource_dir: &Path) -> Option<Connection> {
+    let path = cedict_path(resource_dir);
     if !path.exists() {
         return None;
     }

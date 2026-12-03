@@ -30,3 +30,7 @@ data/cedict/*.sqlite
 data/library
 *.sqlite
 *.sqlite-journal
+
+# Frozen sidecar (scripts/build-sidecar.sh)
+sidecar/dist
+sidecar/build

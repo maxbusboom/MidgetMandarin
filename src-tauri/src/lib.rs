@@ -30,13 +30,15 @@ pub fn run() {
         .plugin(tauri_plugin_opener::init())
         .plugin(tauri_plugin_dialog::init())
         .manage(sidecar::SidecarProcess(Mutex::new(None)))
-        .manage(cedict::CedictDb(Mutex::new(cedict::open())))
         .setup(|app| {
+            let resource_dir = app.path().resource_dir()?;
+            app.manage(cedict::CedictDb(Mutex::new(cedict::open(&resource_dir))));
+
             let app_data_dir = app.path().app_data_dir()?;
             let conn = db::open(&app_data_dir)?;
             app.manage(AppDb(Mutex::new(conn)));
 
-            let child = sidecar::spawn().expect("failed to spawn NLP sidecar");
+            let child = sidecar::spawn(&resource_dir).expect("failed to spawn NLP sidecar");
             let state = app.state::<sidecar::SidecarProcess>();
             *state.0.lock().unwrap() = Some(child);
 

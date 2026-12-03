@@ -1,11 +1,12 @@
 //! Spawns and talks to the Python NLP sidecar over local HTTP.
 //!
-//! Dev-mode only: runs the sidecar straight out of `sidecar/.venv` relative to
-//! the `src-tauri` crate. Phase 8 packaging swaps this for Tauri's bundled
-//! `externalBin` sidecar mechanism so a system Python isn't required at
-//! runtime — see PLAN.md phase 8.
+//! Debug builds run `sidecar/main.py` straight out of `sidecar/.venv` so
+//! sidecar edits take effect without re-freezing. Release builds run the
+//! PyInstaller-frozen sidecar (scripts/build-sidecar.sh) bundled in the app's
+//! resources, so the user doesn't need Python installed.
 
-use std::path::PathBuf;
+#[allow(unused_imports)]
+use std::path::{Path, PathBuf};
 use std::process::{Child, Command};
 use std::sync::Mutex;
 
@@ -13,22 +14,36 @@ pub const SIDECAR_PORT: u16 = 7420;
 
 pub struct SidecarProcess(pub Mutex<Option<Child>>);
 
-fn sidecar_dir() -> PathBuf {
-    PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../sidecar")
-}
-
-pub fn spawn() -> std::io::Result<Child> {
-    let dir = sidecar_dir();
+#[cfg(debug_assertions)]
+fn command(_resource_dir: &Path) -> Command {
+    let dir = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../sidecar");
     let python = if cfg!(windows) {
         dir.join(".venv/Scripts/python.exe")
     } else {
         dir.join(".venv/bin/python")
     };
+    let mut cmd = Command::new(python);
+    cmd.arg("main.py").current_dir(dir);
+    cmd
+}
 
-    Command::new(python)
-        .arg("main.py")
-        .current_dir(&dir)
+#[cfg(not(debug_assertions))]
+fn command(resource_dir: &Path) -> Command {
+    let dir = resource_dir.join("sidecar");
+    let exe = if cfg!(windows) {
+        "midget-mandarin-sidecar.exe"
+    } else {
+        "midget-mandarin-sidecar"
+    };
+    let mut cmd = Command::new(dir.join(exe));
+    cmd.current_dir(dir);
+    cmd
+}
+
+pub fn spawn(resource_dir: &Path) -> std::io::Result<Child> {
+    command(resource_dir)
         .env("MIDGET_MANDARIN_SIDECAR_PORT", SIDECAR_PORT.to_string())
+        .env("MIDGET_MANDARIN_EXIT_WITH_PARENT", "1")
         .spawn()
 }
 
@@ -104,7 +119,7 @@ pub async fn health_check() -> Result<serde_json::Value, String> {
     // The sidecar takes a moment to boot (Python interpreter + FastAPI/uvicorn
     // startup), so retry briefly instead of failing on the first attempt.
     let mut last_err = String::new();
-    for _ in 0..20 {
+    for _ in 0..60 {
         match reqwest::get(&url).await {
             Ok(resp) => {
                 return resp

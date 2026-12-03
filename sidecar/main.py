@@ -77,7 +77,30 @@ def export_anki(req: ExportAnkiRequest) -> dict:
     return {"status": "ok", "path": req.output_path}
 
 
+def _exit_when_parent_dies() -> None:
+    """Shut down if the Tauri app that spawned us goes away.
+
+    The app kills the sidecar when its main window closes, but a crash or
+    force-quit skips that — without this watchdog the orphaned sidecar would
+    keep holding the port across launches.
+    """
+    import threading
+    import time
+
+    parent = os.getppid()
+
+    def watch() -> None:
+        while True:
+            if os.getppid() != parent:
+                os._exit(0)
+            time.sleep(2)
+
+    threading.Thread(target=watch, daemon=True).start()
+
+
 def main() -> None:
+    if os.environ.get("MIDGET_MANDARIN_EXIT_WITH_PARENT") == "1":
+        _exit_when_parent_dies()
     port = int(os.environ.get("MIDGET_MANDARIN_SIDECAR_PORT", "7420"))
     uvicorn.run(app, host="127.0.0.1", port=port, log_level="info")
 
