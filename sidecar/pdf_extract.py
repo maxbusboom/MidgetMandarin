@@ -7,7 +7,7 @@ larger scope decision for a later phase.
 Extracts text and embedded images interleaved in reading order per page
 (rather than one flattened string) so the reflow view can inline figures at
 roughly their original position instead of dropping them. Text runs carry
-jieba POS-bucket tags for noun/verb/adjective highlighting.
+pkuseg/jieba POS-bucket tags for noun/verb/adjective highlighting.
 """
 
 import base64
@@ -64,11 +64,11 @@ def _word_boxes(page) -> list[dict]:
 
     page.get_text("words") only splits on whitespace, which Chinese doesn't
     use — an entire line comes back as "one word". Instead, pull
-    per-character boxes from rawdict, run jieba over each span's exact text
-    (same segmentation used for Reflow highlighting), and union the
-    constituent characters' boxes per jieba token. jieba's cut is a strict
-    partition of the input string, so walking it in lockstep with the char
-    list always stays aligned.
+    per-character boxes from rawdict, segment each span's exact text (same
+    segmentation used for Reflow highlighting), and union the constituent
+    characters' boxes per token. tag_tokens guarantees a strict partition of
+    the input string, so walking it in lockstep with the char list always
+    stays aligned.
     """
     boxes = []
     for block in page.get_text("rawdict")["blocks"]:

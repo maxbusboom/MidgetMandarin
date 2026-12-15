@@ -17,6 +17,20 @@ fi
 
 "$PY" -m pip install -q -r "$SIDECAR/requirements.txt" pyinstaller
 
+# pkuseg models (segmenter + POS tagger) are downloaded on first use by
+# default; fetch them now so they ship inside the app and it works offline.
+MODELS="$SIDECAR/pkuseg_models"
+if [ ! -d "$MODELS/spacy_ontonotes" ] || [ ! -d "$MODELS/postag" ]; then
+  echo "Downloading pkuseg models…"
+  PKUSEG_HOME="$MODELS" "$PY" -c "
+import spacy_pkuseg
+from spacy_pkuseg.config import config
+for name in ('spacy_ontonotes', 'postag'):
+    spacy_pkuseg.download_model(config.model_urls[name], config.pkuseg_home, config.model_hash[name])
+"
+fi
+rm -f "$MODELS"/*.zip
+
 cd "$SIDECAR"
 "$PY" -m PyInstaller \
   --noconfirm \
@@ -27,6 +41,10 @@ cd "$SIDECAR"
   --workpath "$SIDECAR/build" \
   --specpath "$SIDECAR/build" \
   --collect-data jieba \
+  --collect-all spacy_pkuseg \
+  --collect-all srsly \
+  --hidden-import numpy \
+  --add-data "$MODELS:pkuseg_models" \
   --collect-all genanki \
   --collect-submodules uvicorn \
   --hidden-import pymupdf \

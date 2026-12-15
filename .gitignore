@@ -34,3 +34,4 @@ data/library
 # Frozen sidecar (scripts/build-sidecar.sh)
 sidecar/dist
 sidecar/build
+sidecar/pkuseg_models

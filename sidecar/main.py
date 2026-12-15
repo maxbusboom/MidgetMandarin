@@ -16,6 +16,7 @@ from pydantic import BaseModel
 
 from anki_export import export_apkg
 from pdf_extract import NoTextLayerError, extract_content, render_page
+from segmentation import warm_up as warm_up_segmenter
 
 app = FastAPI(title="Midget Mandarin sidecar")
 
@@ -101,6 +102,7 @@ def _exit_when_parent_dies() -> None:
 def main() -> None:
     if os.environ.get("MIDGET_MANDARIN_EXIT_WITH_PARENT") == "1":
         _exit_when_parent_dies()
+    warm_up_segmenter()
     port = int(os.environ.get("MIDGET_MANDARIN_SIDECAR_PORT", "7420"))
     uvicorn.run(app, host="127.0.0.1", port=port, log_level="info")
 
