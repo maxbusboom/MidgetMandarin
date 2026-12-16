@@ -1,5 +1,7 @@
 import { useEffect, useState } from "react";
 import { invoke } from "@tauri-apps/api/core";
+import { Minus, Plus } from "lucide-react";
+import { IconButton, Segmented } from "./ui";
 
 export interface ReadingSettings {
   font_family: "sans" | "serif";
@@ -47,6 +49,86 @@ export function useReadingSettings() {
   return { settings, update };
 }
 
+function Stepper({
+  label,
+  value,
+  onDown,
+  onUp,
+  canDown,
+  canUp,
+}: {
+  label: string;
+  value: string;
+  onDown: () => void;
+  onUp: () => void;
+  canDown: boolean;
+  canUp: boolean;
+}) {
+  return (
+    <div className="flex items-center justify-between gap-4">
+      <span className="text-sm text-muted">{label}</span>
+      <div className="flex items-center gap-1">
+        <IconButton icon={Minus} label={`Decrease ${label.toLowerCase()}`} size="sm" onClick={onDown} disabled={!canDown} />
+        <span className="w-14 text-center text-sm tabular-nums text-fg">{value}</span>
+        <IconButton icon={Plus} label={`Increase ${label.toLowerCase()}`} size="sm" onClick={onUp} disabled={!canUp} />
+      </div>
+    </div>
+  );
+}
+
+// The reading controls, shared by the reader's popover and the Settings screen.
+export function ReadingControls({
+  settings,
+  onChange,
+}: {
+  settings: ReadingSettings;
+  onChange: (partial: Partial<ReadingSettings>) => void;
+}) {
+  return (
+    <div className="space-y-3">
+      <div className="flex items-center justify-between gap-4">
+        <span className="text-sm text-muted">Font</span>
+        <Segmented
+          value={settings.font_family}
+          onChange={(font_family) => onChange({ font_family })}
+          options={[
+            { value: "sans", label: "Sans" },
+            { value: "serif", label: <span className="font-display">Serif</span> },
+          ]}
+        />
+      </div>
+      <Stepper
+        label="Font size"
+        value={`${settings.font_size}px`}
+        canDown={settings.font_size > FONT_SIZE_MIN}
+        canUp={settings.font_size < FONT_SIZE_MAX}
+        onDown={() => onChange({ font_size: Math.max(FONT_SIZE_MIN, settings.font_size - FONT_SIZE_STEP) })}
+        onUp={() => onChange({ font_size: Math.min(FONT_SIZE_MAX, settings.font_size + FONT_SIZE_STEP) })}
+      />
+      <Stepper
+        label="Line spacing"
+        value={settings.line_height.toFixed(1)}
+        canDown={settings.line_height > LINE_HEIGHT_MIN}
+        canUp={settings.line_height < LINE_HEIGHT_MAX}
+        onDown={() =>
+          onChange({ line_height: Math.max(LINE_HEIGHT_MIN, +(settings.line_height - LINE_HEIGHT_STEP).toFixed(1)) })
+        }
+        onUp={() =>
+          onChange({ line_height: Math.min(LINE_HEIGHT_MAX, +(settings.line_height + LINE_HEIGHT_STEP).toFixed(1)) })
+        }
+      />
+      <Stepper
+        label="Text width"
+        value={`${settings.text_width_pct}%`}
+        canDown={settings.text_width_pct > TEXT_WIDTH_MIN}
+        canUp={settings.text_width_pct < TEXT_WIDTH_MAX}
+        onDown={() => onChange({ text_width_pct: Math.max(TEXT_WIDTH_MIN, settings.text_width_pct - TEXT_WIDTH_STEP) })}
+        onUp={() => onChange({ text_width_pct: Math.min(TEXT_WIDTH_MAX, settings.text_width_pct + TEXT_WIDTH_STEP) })}
+      />
+    </div>
+  );
+}
+
 export function ReadingSettingsPopover({
   settings,
   onChange,
@@ -59,99 +141,8 @@ export function ReadingSettingsPopover({
   return (
     <>
       <div className="fixed inset-0 z-40" onClick={onClose} />
-      <div className="absolute right-0 top-10 z-50 w-64 rounded-lg border border-gray-200 bg-white p-4 shadow-lg">
-        <div className="mb-3">
-          <div className="mb-1 text-xs font-medium text-gray-500">Font</div>
-          <div className="flex gap-1">
-            <button
-              onClick={() => onChange({ font_family: "sans" })}
-              className={`flex-1 rounded px-2 py-1 text-sm ${
-                settings.font_family === "sans" ? "bg-blue-600 text-white" : "bg-gray-100"
-              }`}
-            >
-              Sans
-            </button>
-            <button
-              onClick={() => onChange({ font_family: "serif" })}
-              className={`flex-1 rounded px-2 py-1 text-sm ${
-                settings.font_family === "serif" ? "bg-blue-600 text-white" : "bg-gray-100"
-              }`}
-            >
-              Serif
-            </button>
-          </div>
-        </div>
-
-        <div className="mb-3">
-          <div className="mb-1 text-xs font-medium text-gray-500">Font size</div>
-          <div className="flex items-center justify-between">
-            <button
-              onClick={() => onChange({ font_size: Math.max(FONT_SIZE_MIN, settings.font_size - FONT_SIZE_STEP) })}
-              disabled={settings.font_size <= FONT_SIZE_MIN}
-              className="rounded bg-gray-100 px-3 py-1 disabled:opacity-40"
-            >
-              A−
-            </button>
-            <span className="text-sm text-gray-600">{settings.font_size}px</span>
-            <button
-              onClick={() => onChange({ font_size: Math.min(FONT_SIZE_MAX, settings.font_size + FONT_SIZE_STEP) })}
-              disabled={settings.font_size >= FONT_SIZE_MAX}
-              className="rounded bg-gray-100 px-3 py-1 disabled:opacity-40"
-            >
-              A+
-            </button>
-          </div>
-        </div>
-
-        <div className="mb-3">
-          <div className="mb-1 text-xs font-medium text-gray-500">Line spacing</div>
-          <div className="flex items-center justify-between">
-            <button
-              onClick={() =>
-                onChange({ line_height: Math.max(LINE_HEIGHT_MIN, +(settings.line_height - LINE_HEIGHT_STEP).toFixed(1)) })
-              }
-              disabled={settings.line_height <= LINE_HEIGHT_MIN}
-              className="rounded bg-gray-100 px-3 py-1 disabled:opacity-40"
-            >
-              −
-            </button>
-            <span className="text-sm text-gray-600">{settings.line_height.toFixed(1)}</span>
-            <button
-              onClick={() =>
-                onChange({ line_height: Math.min(LINE_HEIGHT_MAX, +(settings.line_height + LINE_HEIGHT_STEP).toFixed(1)) })
-              }
-              disabled={settings.line_height >= LINE_HEIGHT_MAX}
-              className="rounded bg-gray-100 px-3 py-1 disabled:opacity-40"
-            >
-              +
-            </button>
-          </div>
-        </div>
-
-        <div>
-          <div className="mb-1 text-xs font-medium text-gray-500">Text width</div>
-          <div className="flex items-center justify-between">
-            <button
-              onClick={() =>
-                onChange({ text_width_pct: Math.max(TEXT_WIDTH_MIN, settings.text_width_pct - TEXT_WIDTH_STEP) })
-              }
-              disabled={settings.text_width_pct <= TEXT_WIDTH_MIN}
-              className="rounded bg-gray-100 px-3 py-1 disabled:opacity-40"
-            >
-              −
-            </button>
-            <span className="text-sm text-gray-600">{settings.text_width_pct}%</span>
-            <button
-              onClick={() =>
-                onChange({ text_width_pct: Math.min(TEXT_WIDTH_MAX, settings.text_width_pct + TEXT_WIDTH_STEP) })
-              }
-              disabled={settings.text_width_pct >= TEXT_WIDTH_MAX}
-              className="rounded bg-gray-100 px-3 py-1 disabled:opacity-40"
-            >
-              +
-            </button>
-          </div>
-        </div>
+      <div className="absolute top-full right-0 z-50 mt-2 w-72 rounded-xl border border-line bg-surface p-4 shadow-xl">
+        <ReadingControls settings={settings} onChange={onChange} />
       </div>
     </>
   );

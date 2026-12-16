@@ -71,18 +71,54 @@ pub async fn import_pdf(app: AppHandle, db: State<'_, AppDb>) -> Result<LibraryE
         return Err("no file selected".into());
     };
     let source_path = file_path.into_path().map_err(|e| e.to_string())?;
+    import_path(&app, &db, &source_path).await
+}
 
+#[derive(Serialize)]
+pub struct ImportOutcome {
+    imported: Vec<LibraryEntry>,
+    errors: Vec<String>,
+}
+
+/// Imports PDFs dropped onto the window. Each file is imported on its own,
+/// so one bad file doesn't stop the rest; non-PDFs are reported, not read.
+#[tauri::command]
+pub async fn import_pdf_paths(
+    paths: Vec<String>,
+    app: AppHandle,
+    db: State<'_, AppDb>,
+) -> Result<ImportOutcome, String> {
+    let mut outcome = ImportOutcome { imported: Vec::new(), errors: Vec::new() };
+    for raw in paths {
+        let path = PathBuf::from(&raw);
+        let name = path.file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or(raw.clone());
+        let is_pdf = path
+            .extension()
+            .is_some_and(|e| e.eq_ignore_ascii_case("pdf"));
+        if !is_pdf {
+            outcome.errors.push(format!("{name}: not a PDF"));
+            continue;
+        }
+        match import_path(&app, &db, &path).await {
+            Ok(entry) => outcome.imported.push(entry),
+            Err(e) => outcome.errors.push(format!("{name}: {e}")),
+        }
+    }
+    Ok(outcome)
+}
+
+async fn import_path(app: &AppHandle, db: &State<'_, AppDb>, source_path: &Path) -> Result<LibraryEntry, String> {
     let title = source_path
         .file_stem()
         .map(|s| s.to_string_lossy().into_owned())
         .unwrap_or_else(|| "Untitled".to_string());
 
-    let dir = library_dir(&app);
+    let dir = library_dir(app);
     // The sidecar HTTP call below is awaited with no DB connection/guard
     // alive across it — rusqlite::Connection isn't Send, and Tauri commands
     // require their whole future to be Send, so nothing that touches `conn`
     // can straddle an `.await`.
-    let (stored_filename, page_count, text, blocks) = copy_and_extract(&dir, &source_path).await?;
+    let (stored_filename, page_count, text, blocks) = copy_and_extract(&dir, source_path).await?;
 
     let conn = db.0.lock().unwrap();
     insert_entry(&conn, &stored_filename, &title, page_count, &text, &blocks)
@@ -260,8 +296,41 @@ pub fn delete_document(id: i64, app: AppHandle, db: State<'_, AppDb>) -> Result<
         let conn = db.0.lock().unwrap();
         delete_row_and_get_filename(&conn, id)?
     };
+    let _ = std::fs::remove_file(thumbnail_path(&app, &filename));
     let _ = std::fs::remove_file(library_dir(&app).join(filename));
     Ok(())
+}
+
+fn thumbnail_path(app: &AppHandle, filename: &str) -> PathBuf {
+    library_dir(app).join("thumbnails").join(format!("{filename}.b64"))
+}
+
+/// A small render of a document's first page for its library cover, as
+/// base64 PNG. Rendered once by the sidecar, then cached next to the PDF.
+#[tauri::command]
+pub async fn get_thumbnail(id: i64, app: AppHandle, db: State<'_, AppDb>) -> Result<String, String> {
+    let filename = {
+        let conn = db.0.lock().unwrap();
+        conn.query_row("SELECT filename FROM library WHERE id = ?1", [id], |row| {
+            row.get::<_, String>(0)
+        })
+        .map_err(|e| e.to_string())?
+    };
+    let cache = thumbnail_path(&app, &filename);
+    if let Ok(cached) = std::fs::read_to_string(&cache) {
+        return Ok(cached);
+    }
+    let page = sidecar::render_page(&library_dir(&app).join(&filename), 0, 60).await?;
+    let image = page
+        .get("image_data")
+        .and_then(|v| v.as_str())
+        .ok_or("page render returned no image")?
+        .to_string();
+    if let Some(dir) = cache.parent() {
+        let _ = std::fs::create_dir_all(dir);
+    }
+    let _ = std::fs::write(&cache, &image);
+    Ok(image)
 }
 
 #[tauri::command]

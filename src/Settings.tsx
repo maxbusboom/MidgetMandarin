@@ -1,0 +1,174 @@
+import { useEffect, useState, type ReactNode } from "react";
+import { getVersion } from "@tauri-apps/api/app";
+import { Check, Monitor, Moon, Sun } from "lucide-react";
+import { AiSettingsSection } from "./AiSettings";
+import { fontFamilyFor, ReadingControls, useReadingSettings } from "./ReadingSettings";
+import { isDark, THEMES, useAppearanceContext, type Theme } from "./theme";
+import { Card, PageHeader, Segmented, Toggle } from "./ui";
+
+function Section({ id, title, description, children }: { id: string; title: string; description?: string; children: ReactNode }) {
+  return (
+    <section id={id} className="scroll-mt-8">
+      <h2 className="font-display text-xl font-semibold text-fg">{title}</h2>
+      {description && <p className="mt-1 text-sm text-muted">{description}</p>}
+      <Card className="mt-4 p-5">{children}</Card>
+    </section>
+  );
+}
+
+function Row({ label, hint, children }: { label: string; hint?: string; children: ReactNode }) {
+  return (
+    <div className="flex items-center justify-between gap-6 py-3 first:pt-0 last:pb-0">
+      <div>
+        <div className="text-sm font-medium text-fg">{label}</div>
+        {hint && <div className="mt-0.5 text-xs text-muted">{hint}</div>}
+      </div>
+      {children}
+    </div>
+  );
+}
+
+// A miniature of the app drawn in the theme's own colours.
+function ThemeCard({ theme, dark, selected, onSelect }: { theme: Theme; dark: boolean; selected: boolean; onSelect: () => void }) {
+  const p = theme[dark ? "dark" : "light"];
+  return (
+    <button
+      onClick={onSelect}
+      aria-pressed={selected}
+      className={`group rounded-xl border-2 p-1.5 text-left transition-colors ${
+        selected ? "border-accent" : "border-transparent hover:border-line"
+      }`}
+    >
+      <div className="flex h-24 overflow-hidden rounded-lg border" style={{ background: p.app, borderColor: p.line }}>
+        <div className="flex w-1/4 flex-col gap-1.5 p-2" style={{ background: p.canvas }}>
+          <div className="h-3 w-3 rounded-sm" style={{ background: p.accent }} />
+          <div className="h-1.5 rounded-full" style={{ background: p.accentSoft }} />
+          <div className="h-1.5 rounded-full" style={{ background: p.line }} />
+        </div>
+        <div className="flex flex-1 flex-col gap-1.5 p-2.5">
+          <div className="flex items-center justify-between">
+            <div className="h-2 w-10 rounded-full" style={{ background: p.fg }} />
+            <div className="h-3 w-8 rounded" style={{ background: p.accent }} />
+          </div>
+          <div className="flex flex-1 gap-1.5">
+            {[0, 1, 2].map((i) => (
+              <div key={i} className="flex-1 rounded border" style={{ background: p.surface, borderColor: p.line }}>
+                <div className="m-1 h-1 rounded-full" style={{ background: p.muted, opacity: 0.5 }} />
+              </div>
+            ))}
+          </div>
+        </div>
+      </div>
+      <div className="mt-2 flex items-center justify-between px-1">
+        <span className="text-sm font-medium text-fg">
+          {theme.name} <span className="font-zh-simplified text-muted">{theme.zh}</span>
+        </span>
+        {selected && <Check size={15} className="text-accent" />}
+      </div>
+    </button>
+  );
+}
+
+const PREVIEW: [string, string][] = [
+  ["我们", ""], ["研究", "hl-v"], ["了", ""], ["线粒体", "hl-n"], ["在", ""], ["细胞", "hl-n"], ["中", ""], ["的", ""],
+  ["重要", "hl-a"], ["作用", "hl-n"], ["，", ""], ["可谓", ""], ["一举两得", "hl-i"], ["。", ""],
+];
+
+export function Settings() {
+  const { appearance, update } = useAppearanceContext();
+  const { settings, update: updateReading } = useReadingSettings();
+  const [version, setVersion] = useState("");
+  const dark = isDark(appearance);
+
+  useEffect(() => {
+    getVersion().then(setVersion).catch(() => {});
+  }, []);
+
+  return (
+    <div className="mx-auto max-w-3xl px-6 py-8 lg:px-10">
+      <PageHeader title="Settings" />
+
+      <div className="space-y-10">
+        <Section id="appearance" title="Appearance" description="Themes come in a light and a dark version each.">
+          <div className="grid grid-cols-2 gap-2 sm:grid-cols-3">
+            {THEMES.map((t) => (
+              <ThemeCard key={t.id} theme={t} dark={dark} selected={appearance.theme === t.id} onSelect={() => update({ theme: t.id })} />
+            ))}
+          </div>
+
+          <div className="mt-5 divide-y divide-line border-t border-line pt-5">
+            <Row label="Mode" hint="System follows your Mac's light or dark setting.">
+              <Segmented
+                value={appearance.mode}
+                onChange={(mode) => update({ mode })}
+                options={[
+                  { value: "system", label: <><Monitor size={14} /> System</> },
+                  { value: "light", label: <><Sun size={14} /> Light</> },
+                  { value: "dark", label: <><Moon size={14} /> Dark</> },
+                ]}
+              />
+            </Row>
+            <Row label="PDF pages in dark mode" hint="White pages can be dimmed, or inverted to light-on-dark.">
+              <Segmented
+                value={appearance.darkPages}
+                onChange={(darkPages) => update({ darkPages })}
+                options={[
+                  { value: "normal", label: "Normal" },
+                  { value: "dim", label: "Dimmed" },
+                  { value: "invert", label: "Inverted" },
+                ]}
+              />
+            </Row>
+            <Row label="Highlight word types" hint="Faint tints for nouns, verbs and adjectives while reading.">
+              <Toggle label="Highlight word types" checked={appearance.highlights} onChange={(highlights) => update({ highlights })} />
+            </Row>
+          </div>
+        </Section>
+
+        <Section id="reading" title="Reading" description="Applies to the Reflow view. Also available from the Aa button while reading.">
+          <div
+            className="mb-5 rounded-lg border border-line bg-app px-5 py-4 text-fg"
+            style={{
+              fontFamily: fontFamilyFor("simplified", settings.font_family),
+              fontSize: settings.font_size,
+              lineHeight: settings.line_height,
+            }}
+          >
+            {PREVIEW.map(([text, cls], i) => (
+              <span key={i} className={cls}>
+                {text}
+              </span>
+            ))}
+          </div>
+          <ReadingControls settings={settings} onChange={updateReading} />
+        </Section>
+
+        <Section id="ai" title="AI" description="Optional help from a language model, using your own API key.">
+          <AiSettingsSection />
+        </Section>
+
+        <Section id="about" title="About">
+          <div className="space-y-3 text-sm text-muted">
+            <p>
+              <span className="font-medium text-fg">Midget Mandarin</span>
+              {version && <> version {version}</>}. Everything except the optional AI features works offline.
+            </p>
+            <div>
+              <div className="mb-1 font-medium text-fg">Dictionary data</div>
+              <ul className="list-inside list-disc space-y-0.5">
+                <li>CC-CEDICT (CC BY-SA 4.0)</li>
+                <li>Wiktionary, via kaikki.org (CC BY-SA 4.0)</li>
+                <li>Wikidata (CC0)</li>
+                <li>Unicode Unihan database</li>
+              </ul>
+            </div>
+            <div>
+              <div className="mb-1 font-medium text-fg">Fonts</div>
+              <p>Inter, Source Serif 4, Noto Sans and Noto Serif CJK (SIL Open Font License).</p>
+            </div>
+          </div>
+        </Section>
+      </div>
+    </div>
+  );
+}

@@ -52,6 +52,8 @@ pub fn run() {
             greet,
             sidecar_health,
             library::import_pdf,
+            library::import_pdf_paths,
+            library::get_thumbnail,
             library::list_library,
             library::get_document,
             library::get_page_image,

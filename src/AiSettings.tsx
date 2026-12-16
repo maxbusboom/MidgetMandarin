@@ -1,5 +1,6 @@
 import { useEffect, useState } from "react";
 import { invoke } from "@tauri-apps/api/core";
+import { Alert, Button, Segmented, TextInput, Toggle } from "./ui";
 
 interface AiSettings {
   enabled: boolean;
@@ -12,7 +13,7 @@ const DEFAULT_MODELS: Record<string, string> = {
   openai: "gpt-4o-mini",
 };
 
-export function AiSettingsPanel({ onBack }: { onBack: () => void }) {
+export function AiSettingsSection() {
   const [settings, setSettings] = useState<AiSettings>({
     enabled: false,
     provider: "anthropic",
@@ -69,99 +70,64 @@ export function AiSettingsPanel({ onBack }: { onBack: () => void }) {
   }
 
   return (
-    <div className="w-full p-6">
-      <div className="mb-6 flex items-center justify-between">
-        <button onClick={onBack} className="text-blue-600 hover:underline">
-          ← Library
-        </button>
-        <h1 className="text-2xl font-semibold">AI Settings</h1>
-        <span className="w-16" />
+    <div className="space-y-5">
+      <div className="flex items-center justify-between gap-6">
+        <div>
+          <div className="text-sm font-medium text-fg">Enable AI features</div>
+          <p className="mt-0.5 text-sm text-muted">
+            Chat, "use in a sentence" and "explain in context". Off by default. Your key is only ever sent to the
+            provider you choose.
+          </p>
+        </div>
+        <Toggle label="Enable AI features" checked={settings.enabled} onChange={(enabled) => update({ enabled })} />
       </div>
 
-      <div className="max-w-md space-y-6">
-        <div className="flex items-center justify-between rounded-lg border border-gray-200 p-4">
-          <div className="pr-4">
-            <div className="font-medium">Enable AI features</div>
-            <p className="text-sm text-gray-500">
-              Chat, "use in a sentence", and segmentation help. Off by default — your key is never sent
-              anywhere but the provider you choose below.
-            </p>
+      <div className="flex items-center justify-between gap-6">
+        <span className="text-sm text-muted">Provider</span>
+        <Segmented
+          value={settings.provider}
+          onChange={(provider) => update({ provider, model: DEFAULT_MODELS[provider] })}
+          options={[
+            { value: "anthropic", label: "Anthropic" },
+            { value: "openai", label: "OpenAI" },
+          ]}
+        />
+      </div>
+
+      <div className="flex items-center justify-between gap-6">
+        <label htmlFor="ai-model" className="shrink-0 text-sm text-muted">
+          Model
+        </label>
+        <TextInput id="ai-model" value={settings.model} onChange={(e) => update({ model: e.target.value })} className="max-w-xs" />
+      </div>
+
+      <div className="flex items-center justify-between gap-6">
+        <span className="shrink-0 text-sm text-muted">API key</span>
+        {hasKey ? (
+          <div className="flex items-center gap-3">
+            <span className="text-sm text-fg">●●●●●●●● saved</span>
+            <Button variant="danger" size="sm" onClick={handleClearKey}>
+              Remove
+            </Button>
           </div>
-          <button
-            onClick={() => update({ enabled: !settings.enabled })}
-            aria-label="Toggle AI features"
-            className={`h-6 w-11 shrink-0 rounded-full transition-colors ${
-              settings.enabled ? "bg-blue-600" : "bg-gray-300"
-            }`}
-          >
-            <span
-              className={`block h-5 w-5 rounded-full bg-white transition-transform ${
-                settings.enabled ? "translate-x-5" : "translate-x-0.5"
-              }`}
+        ) : (
+          <div className="flex w-full max-w-xs gap-2">
+            <TextInput
+              type="password"
+              value={apiKey}
+              onChange={(e) => setApiKey(e.target.value)}
+              onKeyDown={(e) => e.key === "Enter" && handleSaveKey()}
+              placeholder={`${settings.provider === "anthropic" ? "Anthropic" : "OpenAI"} API key`}
             />
-          </button>
-        </div>
-
-        <div>
-          <label className="mb-1 block text-sm font-medium text-gray-700">Provider</label>
-          <div className="flex gap-1">
-            <button
-              onClick={() => update({ provider: "anthropic", model: DEFAULT_MODELS.anthropic })}
-              className={`flex-1 rounded px-3 py-2 text-sm ${
-                settings.provider === "anthropic" ? "bg-blue-600 text-white" : "bg-gray-100"
-              }`}
-            >
-              Anthropic
-            </button>
-            <button
-              onClick={() => update({ provider: "openai", model: DEFAULT_MODELS.openai })}
-              className={`flex-1 rounded px-3 py-2 text-sm ${
-                settings.provider === "openai" ? "bg-blue-600 text-white" : "bg-gray-100"
-              }`}
-            >
-              OpenAI
-            </button>
+            <Button variant="primary" onClick={handleSaveKey}>
+              Save
+            </Button>
           </div>
-        </div>
-
-        <div>
-          <label className="mb-1 block text-sm font-medium text-gray-700">Model</label>
-          <input
-            value={settings.model}
-            onChange={(e) => update({ model: e.target.value })}
-            className="w-full rounded border border-gray-300 px-3 py-2 text-sm"
-          />
-        </div>
-
-        <div>
-          <label className="mb-1 block text-sm font-medium text-gray-700">API key</label>
-          {hasKey ? (
-            <div className="flex items-center justify-between rounded border border-gray-200 px-3 py-2 text-sm">
-              <span className="text-gray-600">●●●●●●●● saved</span>
-              <button onClick={handleClearKey} className="text-red-600 hover:underline">
-                Remove
-              </button>
-            </div>
-          ) : (
-            <div className="flex gap-2">
-              <input
-                type="password"
-                value={apiKey}
-                onChange={(e) => setApiKey(e.target.value)}
-                onKeyDown={(e) => e.key === "Enter" && handleSaveKey()}
-                placeholder={`${settings.provider} API key`}
-                className="flex-1 rounded border border-gray-300 px-3 py-2 text-sm"
-              />
-              <button onClick={handleSaveKey} className="rounded bg-blue-600 px-4 py-2 text-sm text-white">
-                Save
-              </button>
-            </div>
-          )}
-        </div>
-
-        {status && <div className="rounded bg-green-100 px-3 py-2 text-sm text-green-800">{status}</div>}
-        {error && <div className="rounded bg-red-100 px-3 py-2 text-sm text-red-800">{error}</div>}
+        )}
       </div>
+
+      {status && <Alert tone="success">{status}</Alert>}
+      {error && <Alert tone="error">{error}</Alert>}
     </div>
   );
 }

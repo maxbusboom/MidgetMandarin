@@ -148,3 +148,77 @@ A log of code changes made with Claude, newest last. Each entry gives its date (
 ## 7. Added dates to this log — 2026-12-15
 
 - **`changes.md`**: every entry heading now carries its date, taken from the commit's git date.
+
+## 8. Interface redesign: themes, dark mode, new fonts, sidebar, Settings screen — 2026-12-16 (uncommitted)
+
+**Goal:** a better-looking interface that uses the whole screen in fullscreen, with one colour system, better fonts, dark mode, several themes to choose from, and a proper Settings screen.
+
+### Foundations
+- **`src/theme.ts`** (new): five built-in themes, each with a light and a dark version:
+  - Cinnabar 朱砂 (default)
+  - Jade 翡翠
+  - Indigo 靛青
+  - Sepia 茶褐
+  - Graphite 墨
+- **Appearance settings:** theme, mode (System / Light / Dark), word-type highlights on/off, and how PDF pages look in dark mode (normal / dimmed / inverted).
+  - They are kept in `localStorage`, so they apply before the first paint with no flash of the wrong theme.
+  - A change in one window reaches the detached chat and dictionary windows through an `appearance-changed` event.
+  - The native macOS title bar follows the mode too.
+- **`src/index.css`** (rewritten):
+  - Maps the theme colours to Tailwind classes (`bg-surface`, `text-muted`, `border-line`, `bg-accent` and so on). No screen uses raw gray or blue any more.
+  - Sets the fonts: Inter for English text and Source Serif 4 for headings, while Noto Sans/Serif stay for Chinese.
+  - Adds focus outlines.
+  - Reader highlight colours are now classes (`hl-*` for reflowed text, `ov-*` on PDF pages) with light and dark versions.
+  - Adds the dark-mode dimming and inverting of PDF pages.
+- **`src/ui.tsx`** (new): shared parts:
+  - `Button`, `IconButton`, `Segmented` (two-way switch), `Toggle`
+  - `Badge`, `Alert`, `TextInput`, `SearchInput`, `PageHeader`, `Card`
+- **`src/main.tsx`**: loads the bundled fonts and applies the saved theme before the first render.
+- **`index.html`**: the page title is now "Midget Mandarin".
+- **`package.json`**: adds the `@fontsource-variable/inter`, `@fontsource-variable/source-serif-4` and `lucide-react` (icons) dependencies.
+  - All are bundled into the app, so it stays offline.
+
+### Layout and screens
+- **`src/App.tsx`** (rewritten):
+  - A left sidebar (Library, Vocabulary with a word count, Settings, and a light/dark/system button) replaces the three header buttons.
+  - Below 1024 px wide the sidebar shows icons only.
+  - The reader still takes the whole window.
+  - Shortcuts: ⌘O imports a PDF, ⌘, opens Settings.
+- **`src/Library.tsx`** (rewritten):
+  - The grid adds columns and grows its cards to fill the window, so fullscreen is no longer mostly empty space.
+  - Each card shows the first page of the document as its cover, with the title, page count, 简体/繁體 and date added.
+  - A search box and Recent/Title sorting.
+  - PDFs can be dragged onto the window to import them.
+  - An "Importing…" card appears while an import runs.
+  - New empty state.
+  - Cancelling the file picker no longer shows an error.
+- **`src/Settings.tsx`** (new): one Settings screen with four sections:
+  - **Appearance:** theme cards that show each theme's colours, the mode, PDF pages in dark mode, and highlights.
+  - **Reading:** the same controls as the reader's Aa button, plus a live preview sentence.
+  - **AI.**
+  - **About:** version, dictionary data credits, font licences.
+- **`src/AiSettings.tsx`**: now a section of Settings (`AiSettingsSection`) instead of its own page.
+- **`src/ReadingSettings.tsx`**: the controls are pulled out into `ReadingControls`, used by both the popover and Settings.
+- **`src/Vocab.tsx`**:
+  - A table with word, pinyin with tone marks, meaning and date.
+  - Search, an Export to Anki button with an icon, and an empty state.
+  - The back button is gone; the sidebar handles navigation.
+
+### Reader and dictionary
+- **`src/Reader.tsx`**:
+  - **Toolbar:** a compact bar with back to Library, the document title, the 简体/繁體 switch, Aa, the Original/Reflow switch, and chat icons.
+  - **Original pages:** shown as sheets of paper on a tinted backdrop, with a floating page and zoom bar at the bottom (click the percentage to fit the width).
+  - **Reflow:** page dividers with page numbers. Line length is capped on large screens (about 48 characters at 100% width), so text stays readable in fullscreen.
+- **`src/WordLookup.tsx`**, **`src/WordPopup.tsx`**, **`src/DictionaryWindow.tsx`**, **`src/ChatPanel.tsx`**:
+  - Restyled with the theme colours; source badges work in dark mode.
+  - The popup uses icon buttons and closes with Esc.
+  - Chat has message bubbles and opens below the reader's toolbar.
+
+### Backend
+- **`src-tauri/src/library.rs`**:
+  - New `import_pdf_paths` command for drag-and-drop. It imports each file separately and reports non-PDFs and failures by name.
+  - The import code is shared with `import_pdf` (`import_path`).
+  - New `get_thumbnail` command: renders page 1 at 60 dpi through the sidecar and caches it in `library/thumbnails/`. The cached cover is deleted with its document.
+- **`src-tauri/src/lib.rs`**: registers the two commands.
+- **`src-tauri/capabilities/default.json`**: allows `core:window:allow-set-theme` (title bar follows the mode).
+- **`src-tauri/tauri.conf.json`**: the window opens at 1200×800, with a minimum size of 900×600.

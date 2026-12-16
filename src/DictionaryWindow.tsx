@@ -34,8 +34,8 @@ export function DictionaryWindow() {
   }, []);
 
   return (
-    <div className="h-screen w-screen overflow-y-auto bg-white p-4">
-      <h1 className="mb-3 text-xs font-semibold uppercase tracking-wide text-gray-400">Dictionary</h1>
+    <div className="h-screen w-screen overflow-y-auto bg-surface p-4">
+      <h1 className="mb-3 text-[11px] font-semibold uppercase tracking-wide text-faint">Dictionary</h1>
       {selection ? (
         <WordLookupPanel
           word={selection.word}
@@ -44,7 +44,7 @@ export function DictionaryWindow() {
           sourceDocId={selection.sourceDocId}
         />
       ) : (
-        <p className="text-sm text-gray-400">Click a word in a document to look it up here.</p>
+        <p className="text-sm text-faint">Click a word in a document to look it up here.</p>
       )}
     </div>
   );

@@ -1,4 +1,7 @@
+import { useEffect } from "react";
 import { emit } from "@tauri-apps/api/event";
+import { ExternalLink, X } from "lucide-react";
+import { IconButton } from "./ui";
 import { WebviewWindow } from "@tauri-apps/api/webviewWindow";
 import { WordLookupPanel } from "./WordLookup";
 
@@ -17,6 +20,12 @@ export function WordPopup({
   offset?: number;
   onClose: () => void;
 }) {
+  useEffect(() => {
+    const onKey = (e: KeyboardEvent) => e.key === "Escape" && onClose();
+    window.addEventListener("keydown", onKey);
+    return () => window.removeEventListener("keydown", onKey);
+  }, [onClose]);
+
   // Pops the dictionary out into its own persistent OS window (Phase 6) —
   // focuses it if already open, otherwise creates it seeded with the
   // current word via URL params (avoids a race with the new window's event
@@ -54,7 +63,7 @@ export function WordPopup({
       <div className="fixed inset-0 z-40" onClick={onClose} />
       <div
         style={style}
-        className="fixed z-50 w-80 overflow-y-auto rounded-lg border border-gray-200 bg-white p-3 shadow-lg"
+        className="fixed z-50 w-80 overflow-y-auto rounded-xl border border-line bg-surface p-4 shadow-2xl"
       >
         <WordLookupPanel
           word={word}
@@ -62,18 +71,9 @@ export function WordPopup({
           context={context}
           offset={offset}
           headerActions={
-            <div className="flex shrink-0 items-center gap-1">
-              <button
-                onClick={handleDetach}
-                title="Open in a separate window"
-                aria-label="Detach dictionary to new window"
-                className="text-gray-400 hover:text-gray-600"
-              >
-                ⇱
-              </button>
-              <button onClick={onClose} className="text-gray-400 hover:text-gray-600">
-                ✕
-              </button>
+            <div className="flex shrink-0 items-center">
+              <IconButton icon={ExternalLink} label="Open in a separate window" size="sm" onClick={handleDetach} />
+              <IconButton icon={X} label="Close (Esc)" size="sm" onClick={onClose} />
             </div>
           }
         />

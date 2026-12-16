@@ -43,13 +43,14 @@ const SOURCE_LABEL: Record<Source, string> = {
   unihan: "Unihan",
 };
 
+// Alpha tints with per-mode text colours, so they read in light and dark.
 const SOURCE_BADGE: Record<Source, string> = {
-  paper: "bg-amber-100 text-amber-800",
-  user: "bg-violet-100 text-violet-800",
-  cedict: "bg-gray-100 text-gray-600",
-  wiktionary: "bg-sky-100 text-sky-800",
-  wikidata: "bg-emerald-100 text-emerald-800",
-  unihan: "bg-gray-100 text-gray-600",
+  paper: "bg-amber-500/15 text-amber-800 dark:text-amber-300",
+  user: "bg-violet-500/15 text-violet-800 dark:text-violet-300",
+  cedict: "bg-subtle text-muted",
+  wiktionary: "bg-sky-500/15 text-sky-800 dark:text-sky-300",
+  wikidata: "bg-emerald-500/15 text-emerald-800 dark:text-emerald-300",
+  unihan: "bg-subtle text-muted",
 };
 
 // Attribution for whatever dictionary data is on screen (CC BY-SA requires it).
@@ -61,7 +62,7 @@ const CREDIT: Partial<Record<Source, string>> = {
 };
 
 function SourceBadge({ source }: { source: Source }) {
-  return <span className={`rounded px-1 text-[10px] ${SOURCE_BADGE[source]}`}>{SOURCE_LABEL[source]}</span>;
+  return <span className={`rounded px-1.5 py-px text-[10px] font-medium ${SOURCE_BADGE[source]}`}>{SOURCE_LABEL[source]}</span>;
 }
 
 // The dictionary lookup + vocab-toggle + AI-help guts, shared between the
@@ -216,24 +217,24 @@ export function WordLookupPanel({
       <div className="mb-2 flex items-center justify-between gap-2">
         <div className="flex min-w-0 items-baseline gap-2">
           {trail.length > 0 && (
-            <button onClick={goBack} className="shrink-0 text-xs text-blue-600 hover:underline" title="Back">
+            <button onClick={goBack} className="shrink-0 text-xs text-accent-fg hover:underline" title="Back">
               ← {trail[trail.length - 1]}
             </button>
           )}
-          <span className="font-zh-simplified truncate text-lg font-semibold">{query}</span>
-          {r?.is_idiom && <span className="shrink-0 rounded bg-amber-100 px-1 text-[10px] text-amber-800">idiom</span>}
+          <span className="font-zh-simplified truncate text-xl font-semibold text-fg">{query}</span>
+          {r?.is_idiom && <span className="shrink-0 rounded bg-amber-500/15 px-1.5 py-px text-[10px] font-medium text-amber-800 dark:text-amber-300">idiom</span>}
         </div>
         {headerActions}
       </div>
 
-      {error && <p className="text-sm text-red-600">{error}</p>}
-      {!error && !r && <p className="text-sm text-gray-400">Looking up…</p>}
+      {error && <p className="text-sm text-danger">{error}</p>}
+      {!error && !r && <p className="text-sm text-faint">Looking up…</p>}
 
       {r && (
         <div className="space-y-3">
           {r.phrases.length > 0 && (
-            <div className="rounded bg-amber-50 p-2">
-              <p className="mb-1 text-[10px] font-semibold uppercase tracking-wide text-amber-700">Part of</p>
+            <div className="rounded-lg bg-amber-500/10 p-2.5">
+              <p className="mb-1 text-[10px] font-semibold uppercase tracking-wide text-amber-700 dark:text-amber-300">Part of</p>
               {r.phrases.map((p) => (
                 <button
                   key={p.text}
@@ -241,45 +242,45 @@ export function WordLookupPanel({
                   className="block w-full text-left text-sm hover:underline"
                 >
                   <span className="font-zh-simplified font-medium">{p.text}</span>{" "}
-                  <span className="text-gray-600">{p.gloss}</span>
+                  <span className="text-muted">{p.gloss}</span>
                 </button>
               ))}
             </div>
           )}
 
-          {r.senses.length === 0 && <p className="text-sm text-gray-400">No dictionary entry for the whole word.</p>}
+          {r.senses.length === 0 && <p className="text-sm text-faint">No dictionary entry for the whole word.</p>}
 
           {r.senses.length > 0 && (
             <div className="space-y-2">
               {r.senses.map((s, i) => (
-                <div key={i} className="border-t border-gray-100 pt-2 first:border-t-0 first:pt-0">
+                <div key={i} className="border-t border-line pt-2 first:border-t-0 first:pt-0">
                   <div className="flex items-center justify-between gap-2">
                     <div className="flex items-center gap-1.5">
                       <SourceBadge source={s.source} />
-                      <span className="text-sm text-gray-500">{displayPinyin(s.pinyin)}</span>
+                      <span className="text-sm font-medium text-accent-fg">{displayPinyin(s.pinyin)}</span>
                       {s.source === "user" && (
-                        <button onClick={deleteFix} title="Remove your correction" className="text-xs text-gray-400 hover:text-red-600">
+                        <button onClick={deleteFix} title="Remove your correction" className="text-xs text-faint hover:text-danger">
                           ✕
                         </button>
                       )}
                     </div>
                     <button
                       onClick={() => toggleVocab(s)}
-                      className={`shrink-0 rounded px-2 py-0.5 text-xs ${
-                        s.vocab_id != null ? "bg-red-100 text-red-700" : "bg-blue-100 text-blue-700"
+                      className={`shrink-0 rounded-md px-2 py-0.5 text-xs font-medium transition-colors ${
+                        s.vocab_id != null ? "bg-danger-soft text-danger" : "bg-accent-soft text-accent-fg hover:bg-accent hover:text-on-accent"
                       }`}
                     >
                       {s.vocab_id != null ? "− Remove" : "+ Add"}
                     </button>
                   </div>
-                  <p className="text-sm">{s.definitions.join("; ")}</p>
+                  <p className="mt-0.5 text-sm text-fg">{s.definitions.join("; ")}</p>
                 </div>
               ))}
             </div>
           )}
 
           {(r.literal || r.origin) && (
-            <div className="space-y-0.5 text-xs text-gray-600">
+            <div className="space-y-0.5 text-xs text-muted">
               {r.literal && (
                 <p>
                   <span className="font-semibold">Literally:</span> {r.literal}
@@ -295,17 +296,17 @@ export function WordLookupPanel({
 
           {r.words.length > 0 && (
             <div>
-              <p className="mb-1 text-[10px] font-semibold uppercase tracking-wide text-gray-400">Words</p>
+              <p className="mb-1 text-[10px] font-semibold uppercase tracking-wide text-faint">Words</p>
               <div className="flex flex-wrap gap-1">
                 {r.words.map((p, i) => (
                   <button
                     key={i}
                     onClick={() => goTo(p.text)}
                     title={p.gloss}
-                    className="rounded border border-gray-200 px-1.5 py-0.5 text-left hover:bg-gray-50"
+                    className="rounded-md border border-line px-1.5 py-0.5 text-left text-fg hover:bg-subtle"
                   >
                     <span className="font-zh-simplified">{p.text}</span>{" "}
-                    <span className="text-[11px] text-gray-500">{p.gloss.split(";")[0]}</span>
+                    <span className="text-[11px] text-muted">{p.gloss.split(";")[0]}</span>
                   </button>
                 ))}
               </div>
@@ -314,17 +315,17 @@ export function WordLookupPanel({
 
           {r.chars.length > 0 && (
             <div>
-              <p className="mb-1 text-[10px] font-semibold uppercase tracking-wide text-gray-400">Characters</p>
+              <p className="mb-1 text-[10px] font-semibold uppercase tracking-wide text-faint">Characters</p>
               <div className="space-y-0.5">
                 {r.chars.map((p, i) => (
                   <button
                     key={i}
                     onClick={() => goTo(p.text)}
-                    className="flex w-full items-baseline gap-2 rounded px-1 text-left hover:bg-gray-50"
+                    className="flex w-full items-baseline gap-2 rounded-md px-1 text-left text-fg hover:bg-subtle"
                   >
                     <span className="font-zh-simplified text-base">{p.text}</span>
-                    <span className="w-14 shrink-0 text-xs text-gray-500">{displayPinyin(p.pinyin)}</span>
-                    <span className="truncate text-xs text-gray-700" title={p.gloss}>
+                    <span className="w-14 shrink-0 text-xs text-muted">{displayPinyin(p.pinyin)}</span>
+                    <span className="truncate text-xs text-fg" title={p.gloss}>
                       {p.gloss || "—"}
                     </span>
                   </button>
@@ -335,7 +336,7 @@ export function WordLookupPanel({
 
           {r.more.length > 0 && (
             <div>
-              <button onClick={() => setShowMore((v) => !v)} className="text-xs text-blue-600 hover:underline">
+              <button onClick={() => setShowMore((v) => !v)} className="text-xs text-accent-fg hover:underline">
                 {showMore ? "▾" : "▸"} More meanings ({r.more.length})
               </button>
               {showMore && (
@@ -343,7 +344,7 @@ export function WordLookupPanel({
                   {r.more.map((s, i) => (
                     <div key={i} className="text-sm">
                       <SourceBadge source={s.source} />{" "}
-                      <span className="text-xs text-gray-500">{displayPinyin(s.pinyin)}</span>
+                      <span className="text-xs text-muted">{displayPinyin(s.pinyin)}</span>
                       <p>{s.definitions.join("; ")}</p>
                     </div>
                   ))}
@@ -352,7 +353,7 @@ export function WordLookupPanel({
             </div>
           )}
 
-          <div className="border-t border-gray-100 pt-2">
+          <div className="border-t border-line pt-2">
             {fixing ? (
               <div className="space-y-1">
                 <input
@@ -361,23 +362,23 @@ export function WordLookupPanel({
                   onKeyDown={(e) => e.key === "Enter" && fixEnglish.trim() && saveFix()}
                   placeholder="Your translation"
                   autoFocus
-                  className="w-full rounded border border-gray-300 px-2 py-1 text-sm"
+                  className="w-full rounded-md border border-line bg-surface px-2 py-1 text-sm text-fg placeholder:text-faint focus:border-accent focus:outline-none"
                 />
                 <input
                   value={fixPinyin}
                   onChange={(e) => setFixPinyin(e.target.value)}
                   onKeyDown={(e) => e.key === "Enter" && fixEnglish.trim() && saveFix()}
                   placeholder="Pinyin (optional)"
-                  className="w-full rounded border border-gray-300 px-2 py-1 text-sm"
+                  className="w-full rounded-md border border-line bg-surface px-2 py-1 text-sm text-fg placeholder:text-faint focus:border-accent focus:outline-none"
                 />
                 <div className="flex justify-end gap-2 text-xs">
-                  <button onClick={() => setFixing(false)} className="text-gray-500 hover:underline">
+                  <button onClick={() => setFixing(false)} className="text-muted hover:underline">
                     Cancel
                   </button>
                   <button
                     onClick={saveFix}
                     disabled={!fixEnglish.trim()}
-                    className="rounded bg-blue-600 px-2 py-0.5 text-white disabled:opacity-40"
+                    className="rounded-md bg-accent px-2.5 py-0.5 font-medium text-on-accent disabled:opacity-40"
                   >
                     Save
                   </button>
@@ -390,7 +391,7 @@ export function WordLookupPanel({
                     {r.senses.length > 0 ? (
                       <button
                         onClick={() => runAi("sentence")}
-                        className="rounded bg-gray-100 px-2 py-1 text-xs text-gray-700 hover:bg-gray-200"
+                        className="rounded-md bg-subtle px-2 py-1 text-xs text-muted transition-colors hover:bg-accent-soft hover:text-accent-fg"
                       >
                         ✨ Use in a sentence
                       </button>
@@ -398,24 +399,24 @@ export function WordLookupPanel({
                     {(r.senses.length === 0 || r.is_idiom) && (
                       <button
                         onClick={() => runAi("explain")}
-                        className="rounded bg-gray-100 px-2 py-1 text-xs text-gray-700 hover:bg-gray-200"
+                        className="rounded-md bg-subtle px-2 py-1 text-xs text-muted transition-colors hover:bg-accent-soft hover:text-accent-fg"
                       >
                         ✨ {r.senses.length === 0 ? "Ask AI about this" : "Explain in context"}
                       </button>
                     )}
                   </>
                 )}
-                <button onClick={startFix} className="rounded bg-gray-100 px-2 py-1 text-xs text-gray-700 hover:bg-gray-200">
+                <button onClick={startFix} className="rounded-md bg-subtle px-2 py-1 text-xs text-muted transition-colors hover:bg-accent-soft hover:text-accent-fg">
                   ✎ Fix translation
                 </button>
               </div>
             )}
-            {aiLoading && <p className="mt-1 text-xs text-gray-400">Asking AI…</p>}
-            {aiError && <p className="mt-1 text-xs text-red-600">{aiError}</p>}
+            {aiLoading && <p className="mt-1 text-xs text-faint">Asking AI…</p>}
+            {aiError && <p className="mt-1 text-xs text-danger">{aiError}</p>}
             {aiHelp && <p className="mt-1 whitespace-pre-wrap text-sm">{aiHelp}</p>}
           </div>
 
-          {credits.length > 0 && <p className="text-[10px] text-gray-400">Sources: {credits.join(" · ")}</p>}
+          {credits.length > 0 && <p className="text-[10px] text-faint">Sources: {credits.join(" · ")}</p>}
         </div>
       )}
     </div>

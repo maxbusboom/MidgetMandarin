@@ -2,6 +2,9 @@ import { useEffect, useState } from "react";
 import { invoke } from "@tauri-apps/api/core";
 import { listen } from "@tauri-apps/api/event";
 import { confirm } from "@tauri-apps/plugin-dialog";
+import { BookMarked, Download, Trash2 } from "lucide-react";
+import { displayPinyin } from "./pinyin";
+import { Alert, Button, IconButton, PageHeader, SearchInput } from "./ui";
 
 interface VocabEntry {
   id: number;
@@ -12,11 +15,12 @@ interface VocabEntry {
   added_at: string;
 }
 
-export function Vocab({ onBack }: { onBack: () => void }) {
+export function Vocab() {
   const [entries, setEntries] = useState<VocabEntry[]>([]);
   const [error, setError] = useState("");
   const [status, setStatus] = useState("");
   const [exporting, setExporting] = useState(false);
+  const [query, setQuery] = useState("");
 
   async function refresh() {
     try {
@@ -64,52 +68,84 @@ export function Vocab({ onBack }: { onBack: () => void }) {
     }
   }
 
+  const q = query.trim().toLowerCase();
+  const shown = q
+    ? entries.filter((e) =>
+        [e.simplified, e.traditional, e.pinyin, displayPinyin(e.pinyin), e.definition].some((f) => f.toLowerCase().includes(q)),
+      )
+    : entries;
+
   return (
-    <div className="w-full p-6">
-      <div className="mb-6 flex items-center justify-between">
-        <button onClick={onBack} className="text-blue-600 hover:underline">
-          ← Library
-        </button>
-        <h1 className="text-2xl font-semibold">My Vocabulary</h1>
-        <button
-          onClick={handleExport}
-          disabled={exporting || entries.length === 0}
-          className="rounded bg-blue-600 px-4 py-2 text-sm text-white disabled:opacity-50"
-        >
-          {exporting ? "Exporting…" : "Export to Anki"}
-        </button>
+    <div className="px-6 py-8 lg:px-10">
+      <PageHeader
+        title="Vocabulary"
+        subtitle={`${entries.length} saved word${entries.length === 1 ? "" : "s"}`}
+        actions={
+          <>
+            {entries.length > 0 && <SearchInput value={query} onChange={setQuery} placeholder="Search words" className="w-56" />}
+            <Button
+              variant="primary"
+              icon={Download}
+              loading={exporting}
+              onClick={handleExport}
+              disabled={exporting || entries.length === 0}
+            >
+              {exporting ? "Exporting…" : "Export to Anki"}
+            </Button>
+          </>
+        }
+      />
+
+      <div className="space-y-3">
+        {status && <Alert tone="success" onDismiss={() => setStatus("")}>{status}</Alert>}
+        {error && <Alert tone="error" onDismiss={() => setError("")}>{error}</Alert>}
       </div>
 
-      {status && <div className="mb-4 rounded bg-green-100 px-3 py-2 text-sm text-green-800">{status}</div>}
-      {error && <div className="mb-4 rounded bg-red-100 px-3 py-2 text-sm text-red-800">{error}</div>}
-
       {entries.length === 0 ? (
-        <p className="text-gray-500">No words saved yet — click a word in a document to add it.</p>
+        <div className="flex flex-col items-center justify-center rounded-2xl border-2 border-dashed border-line px-6 py-24 text-center">
+          <span className="mb-5 flex h-16 w-16 items-center justify-center rounded-2xl bg-accent-soft text-accent-fg">
+            <BookMarked size={30} />
+          </span>
+          <span className="font-display text-xl font-semibold text-fg">No saved words yet</span>
+          <span className="mt-2 max-w-sm text-sm text-muted">
+            Click a word while reading, then press "+ Add" to save it here for review and Anki export.
+          </span>
+        </div>
       ) : (
-        <div className="max-h-[70vh] space-y-2 overflow-y-auto">
-          {entries.map((entry) => (
+        <div className="mt-2 overflow-hidden rounded-xl border border-line bg-surface shadow-sm">
+          <div className="sticky top-0 grid grid-cols-[minmax(7rem,1fr)_minmax(6rem,0.8fr)_3fr_6rem_2.5rem] gap-4 border-b border-line bg-canvas px-4 py-2 text-[11px] font-semibold tracking-wide text-faint uppercase">
+            <span>Word</span>
+            <span>Pinyin</span>
+            <span>Meaning</span>
+            <span>Added</span>
+            <span />
+          </div>
+          {shown.map((entry) => (
             <div
               key={entry.id}
-              className="flex items-start justify-between gap-3 rounded-lg border border-gray-200 p-3"
+              className="group grid grid-cols-[minmax(7rem,1fr)_minmax(6rem,0.8fr)_3fr_6rem_2.5rem] items-center gap-4 border-b border-line px-4 py-3 last:border-b-0 hover:bg-subtle"
             >
-              <div>
-                <div className="flex items-baseline gap-2">
-                  <span className="font-zh-simplified text-lg font-semibold">{entry.simplified}</span>
-                  {entry.traditional !== entry.simplified && (
-                    <span className="font-zh-traditional text-gray-400">{entry.traditional}</span>
-                  )}
-                  <span className="text-sm text-gray-500">{entry.pinyin}</span>
-                </div>
-                <p className="text-sm text-gray-700">{entry.definition}</p>
-              </div>
-              <button
+              <span className="min-w-0">
+                <span className="font-zh-simplified text-lg font-semibold text-fg">{entry.simplified}</span>
+                {entry.traditional !== entry.simplified && (
+                  <span className="font-zh-traditional ml-2 text-sm text-faint">{entry.traditional}</span>
+                )}
+              </span>
+              <span className="text-sm text-accent-fg">{displayPinyin(entry.pinyin)}</span>
+              <span className="line-clamp-2 text-sm text-muted" title={entry.definition}>
+                {entry.definition}
+              </span>
+              <span className="text-xs text-faint">{entry.added_at.slice(0, 10)}</span>
+              <IconButton
+                icon={Trash2}
+                label={`Remove ${entry.simplified}`}
+                size="sm"
                 onClick={() => handleRemove(entry)}
-                className="shrink-0 rounded px-2 py-1 text-xs text-gray-400 hover:bg-red-100 hover:text-red-600"
-              >
-                Remove
-              </button>
+                className="opacity-0 group-hover:opacity-100 hover:text-danger focus-visible:opacity-100"
+              />
             </div>
           ))}
+          {shown.length === 0 && <p className="px-4 py-10 text-center text-sm text-muted">No words match "{query}".</p>}
         </div>
       )}
     </div>

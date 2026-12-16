@@ -5,6 +5,19 @@ import { WebviewWindow } from "@tauri-apps/api/webviewWindow";
 import { WordPopup } from "./WordPopup";
 import { ChatPanel } from "./ChatPanel";
 import { fontFamilyFor, ReadingSettingsPopover, useReadingSettings } from "./ReadingSettings";
+import {
+  AlignLeft,
+  ChevronDown,
+  ChevronLeft,
+  ChevronUp,
+  ExternalLink,
+  FileText,
+  MessageSquare,
+  Type,
+  ZoomIn,
+  ZoomOut,
+} from "lucide-react";
+import { IconButton, Segmented } from "./ui";
 
 // "i" = idiom/proverb the sidecar merged into one token (sidecar/segmentation.py).
 type Bucket = "n" | "v" | "a" | "o" | "i";
@@ -44,13 +57,14 @@ type WordClick = (word: string, position: { x: number; y: number }, context?: st
 const charLength = (s: string) => Array.from(s).length;
 
 // Faint per PLAN.md's "faintly highlighted" — light tints only, everything
-// else (particles, punctuation, numbers, ...) stays plain.
+// else (particles, punctuation, numbers, ...) stays plain. Colours live in
+// index.css (hl-*) so they follow light/dark mode and can be switched off.
 const BUCKET_CLASS: Record<Bucket, string> = {
-  n: "bg-sky-100",
-  v: "bg-emerald-100",
-  a: "bg-fuchsia-100",
+  n: "hl-n",
+  v: "hl-v",
+  a: "hl-a",
   o: "",
-  i: "underline decoration-amber-500 decoration-dotted decoration-2 underline-offset-4",
+  i: "hl-i",
 };
 
 function Reflow({
@@ -67,20 +81,27 @@ function Reflow({
   if (!blocks) {
     // Pre-Phase-2 imports have no content_blocks — fall back to plain text
     // rather than crash on the missing structure.
-    return <div className="whitespace-pre-wrap" style={textStyle}>{plainText}</div>;
+    return <div className="whitespace-pre-wrap text-fg" style={textStyle}>{plainText}</div>;
   }
 
   return (
-    <div style={textStyle}>
+    <div style={textStyle} className="text-fg">
       {blocks.map((page, pageIdx) => (
-        <div key={pageIdx} className="mb-8 whitespace-pre-wrap">
+        <div key={pageIdx} className="whitespace-pre-wrap">
+          {pageIdx > 0 && (
+            <div className="my-8 flex items-center gap-3 font-sans text-[11px] tracking-wide text-faint" aria-hidden>
+              <span className="h-px flex-1 bg-line" />
+              {pageIdx + 1}
+              <span className="h-px flex-1 bg-line" />
+            </div>
+          )}
           {page.map((item, itemIdx) =>
             item.type === "image" ? (
               <img
                 key={itemIdx}
                 src={`data:image/${item.ext};base64,${item.data}`}
                 alt=""
-                className="my-4 max-w-full rounded border border-gray-200"
+                className="my-4 max-w-full rounded-lg border border-line"
               />
             ) : (
               <span key={itemIdx}>
@@ -96,7 +117,7 @@ function Reflow({
                         onClick={(e) =>
                           onWordClick(text, { x: e.clientX, y: e.clientY }, sentenceContext, tokenOffset)
                         }
-                        className={`cursor-pointer hover:underline ${BUCKET_CLASS[bucket]}`}
+                        className={`word-hover cursor-pointer rounded-sm ${BUCKET_CLASS[bucket]}`}
                       >
                         {text}
                       </span>
@@ -117,11 +138,11 @@ function Reflow({
 // Same faint tint used in Reflow, but with alpha so the underlying rendered
 // glyphs (baked into the page image) stay legible under the highlight.
 const OVERLAY_BUCKET_CLASS: Record<Bucket, string> = {
-  n: "bg-sky-300/40",
-  v: "bg-emerald-300/40",
-  a: "bg-fuchsia-300/40",
+  n: "ov-n",
+  v: "ov-v",
+  a: "ov-a",
   o: "",
-  i: "border-b-2 border-dotted border-amber-500",
+  i: "ov-i",
 };
 
 // Neighbouring words on the page stand in for a sentence: enough for the
@@ -189,9 +210,9 @@ function PageSlot({
   const placeholderHeight = page ? displayWidth * (page.height / page.width) : displayWidth * 1.414;
 
   return (
-    <div ref={rootRef} className="mb-4 flex justify-center" data-page-number={pageNumber}>
+    <div ref={rootRef} className="mb-6 flex justify-center" data-page-number={pageNumber}>
       {error ? (
-        <p className="text-red-600">{error}</p>
+        <p className="text-sm text-danger">{error}</p>
       ) : page ? (
         <div className="relative" style={{ width: displayWidth }}>
           <img
@@ -199,7 +220,7 @@ function PageSlot({
             src={`data:image/png;base64,${page.image_data}`}
             alt={`Page ${pageNumber + 1}`}
             onLoad={updateScale}
-            className="w-full border border-gray-200 shadow-sm"
+            className="pdf-page w-full rounded-sm shadow-lg ring-1 ring-black/5"
           />
           {page.words.map((w, i) => (
             <div
@@ -210,7 +231,7 @@ function PageSlot({
                 onWordClick(w.text, { x: e.clientX, y: e.clientY }, before + after, charLength(before));
               }}
               title={w.text}
-              className={`absolute cursor-pointer hover:bg-yellow-300/40 ${OVERLAY_BUCKET_CLASS[w.pos]}`}
+              className={`ov-hover absolute cursor-pointer ${OVERLAY_BUCKET_CLASS[w.pos]}`}
               style={{
                 left: w.x0 * scale,
                 top: w.y0 * scale,
@@ -222,7 +243,7 @@ function PageSlot({
         </div>
       ) : (
         <div
-          className="animate-pulse rounded bg-gray-100"
+          className="animate-pulse rounded-sm bg-subtle"
           style={{ width: displayWidth, height: placeholderHeight }}
         />
       )}
@@ -292,56 +313,12 @@ function OriginalPages({
     pageRefs.current[n]?.scrollIntoView({ behavior: "smooth", block: "start" });
   }
 
+  const zoomOut = () => setZoom((z) => Math.max(ZOOM_MIN, +(z - ZOOM_STEP).toFixed(2)));
+  const zoomIn = () => setZoom((z) => Math.min(ZOOM_MAX, +(z + ZOOM_STEP).toFixed(2)));
+
   return (
-    <div>
-      <div className="mb-3 flex items-center justify-center gap-4 text-sm">
-        <div className="flex items-center gap-2">
-          <button
-            disabled={visiblePage === 0}
-            onClick={() => scrollToPage(visiblePage - 1)}
-            className="rounded bg-gray-100 px-2 py-1 disabled:opacity-40"
-          >
-            ← Prev
-          </button>
-          <span>
-            Page {visiblePage + 1} of {pageCount}
-          </span>
-          <button
-            disabled={visiblePage >= pageCount - 1}
-            onClick={() => scrollToPage(visiblePage + 1)}
-            className="rounded bg-gray-100 px-2 py-1 disabled:opacity-40"
-          >
-            Next →
-          </button>
-        </div>
-
-        <div className="flex items-center gap-2">
-          <button
-            onClick={() => setZoom((z) => Math.max(ZOOM_MIN, +(z - ZOOM_STEP).toFixed(2)))}
-            className="rounded bg-gray-100 px-2 py-1"
-            title="Zoom out"
-          >
-            −
-          </button>
-          <span className="w-12 text-center tabular-nums">{Math.round(zoom * 100)}%</span>
-          <button
-            onClick={() => setZoom((z) => Math.min(ZOOM_MAX, +(z + ZOOM_STEP).toFixed(2)))}
-            className="rounded bg-gray-100 px-2 py-1"
-            title="Zoom in"
-          >
-            +
-          </button>
-          <button
-            onClick={() => setZoom(1)}
-            title="Fit page to window width"
-            className="rounded bg-gray-100 px-2 py-1"
-          >
-            Fit width
-          </button>
-        </div>
-      </div>
-
-      <div ref={scrollRef} className="h-[calc(100vh-190px)] overflow-y-auto">
+    <div className="relative h-full">
+      <div ref={scrollRef} className="h-full overflow-y-auto bg-canvas px-8 pt-8 pb-24">
         {Array.from({ length: pageCount }, (_, pageNumber) => (
           <div
             key={pageNumber}
@@ -358,6 +335,31 @@ function OriginalPages({
             />
           </div>
         ))}
+      </div>
+
+      {/* Floating page and zoom controls, like a PDF viewer's. */}
+      <div className="absolute bottom-5 left-1/2 flex -translate-x-1/2 items-center gap-0.5 rounded-full border border-line bg-surface/95 px-2 py-1 text-sm shadow-xl backdrop-blur">
+        <IconButton icon={ChevronUp} label="Previous page" size="sm" disabled={visiblePage === 0} onClick={() => scrollToPage(visiblePage - 1)} />
+        <span className="min-w-[5.5rem] text-center tabular-nums text-fg">
+          {visiblePage + 1} <span className="text-faint">/ {pageCount}</span>
+        </span>
+        <IconButton
+          icon={ChevronDown}
+          label="Next page"
+          size="sm"
+          disabled={visiblePage >= pageCount - 1}
+          onClick={() => scrollToPage(visiblePage + 1)}
+        />
+        <span className="mx-1.5 h-5 w-px bg-line" />
+        <IconButton icon={ZoomOut} label="Zoom out" size="sm" disabled={zoom <= ZOOM_MIN} onClick={zoomOut} />
+        <button
+          onClick={() => setZoom(1)}
+          title="Fit page to window width"
+          className="h-7 min-w-[3.5rem] rounded-md px-1 tabular-nums text-muted hover:bg-subtle hover:text-fg"
+        >
+          {Math.round(zoom * 100)}%
+        </button>
+        <IconButton icon={ZoomIn} label="Zoom in" size="sm" disabled={zoom >= ZOOM_MAX} onClick={zoomIn} />
       </div>
     </div>
   );
@@ -421,110 +423,96 @@ export function Reader({ id, onBack }: { id: number; onBack: () => void }) {
   }
 
   return (
-    <div className="w-full p-6">
-      <div className="relative mb-4 flex items-center justify-between">
-        <button onClick={onBack} className="text-blue-600 hover:underline">
-          ← Library
+    <div className="flex h-full flex-col">
+      <header className="relative z-30 flex h-14 shrink-0 items-center gap-3 border-b border-line bg-surface px-3">
+        <button
+          onClick={onBack}
+          className="flex h-9 shrink-0 items-center gap-1 rounded-lg pr-3 pl-2 text-sm font-medium text-muted transition-colors hover:bg-subtle hover:text-fg"
+        >
+          <ChevronLeft size={18} />
+          Library
         </button>
-        <div className="flex gap-3 text-sm">
-          <div className="flex gap-1">
-            <button
-              onClick={() => setView("pages")}
-              className={`rounded px-2 py-1 ${view === "pages" ? "bg-blue-600 text-white" : "bg-gray-100"}`}
-            >
-              Original Pages
-            </button>
-            <button
-              onClick={() => setView("reflow")}
-              className={`rounded px-2 py-1 ${view === "reflow" ? "bg-blue-600 text-white" : "bg-gray-100"}`}
-            >
-              Reflow
-            </button>
-          </div>
+        <span className="h-6 w-px shrink-0 bg-line" />
+        <div className="min-w-0 flex-1">
+          <h1 className="truncate font-display text-base font-semibold text-fg" title={doc?.title}>
+            {doc?.title ?? ""}
+          </h1>
+        </div>
+
+        <div className="flex shrink-0 items-center gap-2">
           {view === "reflow" && (
             <>
-              <div className="flex gap-1">
-                <button
-                  onClick={() => setCharSet("simplified")}
-                  className={`rounded px-2 py-1 ${charSet === "simplified" ? "bg-blue-600 text-white" : "bg-gray-100"}`}
-                >
-                  简体
-                </button>
-                <button
-                  onClick={() => setCharSet("traditional")}
-                  className={`rounded px-2 py-1 ${charSet === "traditional" ? "bg-blue-600 text-white" : "bg-gray-100"}`}
-                >
-                  繁體
-                </button>
+              <Segmented
+                size="sm"
+                value={charSet}
+                onChange={setCharSet}
+                options={[
+                  { value: "simplified", label: <span className="font-zh-simplified">简体</span>, title: "Simplified characters" },
+                  { value: "traditional", label: <span className="font-zh-traditional">繁體</span>, title: "Traditional characters" },
+                ]}
+              />
+              <div className="relative">
+                <IconButton icon={Type} label="Reading settings" active={showSettings} onClick={() => setShowSettings((s) => !s)} />
+                {showSettings && (
+                  <ReadingSettingsPopover settings={settings} onChange={updateSettings} onClose={() => setShowSettings(false)} />
+                )}
               </div>
-              <button
-                onClick={() => setShowSettings((s) => !s)}
-                title="Reading settings"
-                className={`rounded px-2 py-1 font-serif ${showSettings ? "bg-blue-600 text-white" : "bg-gray-100"}`}
-              >
-                Aa
-              </button>
             </>
           )}
-          <div className="flex gap-1">
-            <button
-              onClick={() => setShowChat((s) => !s)}
-              className={`rounded px-2 py-1 ${showChat ? "bg-blue-600 text-white" : "bg-gray-100"}`}
-            >
-              ✨ Chat
-            </button>
-            <button
-              onClick={handleDetachChat}
-              title="Open chat in a separate window"
-              aria-label="Detach chat to new window"
-              className="rounded bg-gray-100 px-2 py-1"
-            >
-              ⇱
-            </button>
-          </div>
-        </div>
-
-        {showSettings && (
-          <ReadingSettingsPopover
-            settings={settings}
-            onChange={updateSettings}
-            onClose={() => setShowSettings(false)}
+          <Segmented
+            value={view}
+            onChange={(v) => {
+              setView(v);
+              setShowSettings(false);
+            }}
+            options={[
+              { value: "pages", label: <><FileText size={14} /> Original</>, title: "The PDF's own pages" },
+              { value: "reflow", label: <><AlignLeft size={14} /> Reflow</>, title: "Text only, in your reading settings" },
+            ]}
           />
+          <span className="h-6 w-px bg-line" />
+          <IconButton icon={MessageSquare} label="Chat about this document" active={showChat} onClick={() => setShowChat((s) => !s)} />
+          <IconButton icon={ExternalLink} label="Open chat in a separate window" onClick={handleDetachChat} />
+        </div>
+      </header>
+
+      <div className="min-h-0 flex-1">
+        {error && <p className="p-6 text-sm text-danger">{error}</p>}
+
+        {doc && view === "reflow" && (
+          <div className="h-full overflow-y-auto">
+            <div
+              className="mx-auto px-8 py-12"
+              // The width setting is a share of the window, capped so lines stay
+              // a readable length on a large screen.
+              style={{ width: `${settings.text_width_pct}%`, maxWidth: settings.font_size * 48 + 64 }}
+            >
+              <h1 className="font-display text-3xl font-semibold text-fg">{doc.title}</h1>
+              {doc.page_count != null && (
+                <p className="mt-1 mb-8 text-sm text-muted">
+                  {doc.page_count} page{doc.page_count === 1 ? "" : "s"}
+                </p>
+              )}
+              <Reflow
+                blocks={doc.content_blocks}
+                plainText={doc.extracted_text}
+                textStyle={{
+                  fontFamily: fontFamilyFor(charSet, settings.font_family),
+                  fontSize: settings.font_size,
+                  lineHeight: settings.line_height,
+                }}
+                onWordClick={handleWordClick}
+              />
+            </div>
+          </div>
+        )}
+
+        {doc && view === "pages" && (
+          // Full width regardless of the Reflow-only text-width setting — the
+          // zoom control is Original Pages' own way to scale to the screen.
+          <OriginalPages id={id} pageCount={doc.page_count ?? 1} onWordClick={handleWordClick} />
         )}
       </div>
-
-      {error && <p className="text-red-600">{error}</p>}
-
-      {doc && view === "reflow" && (
-        <div style={{ width: `${settings.text_width_pct}%`, marginLeft: "auto", marginRight: "auto" }}>
-          <h1 className="mb-1 text-xl font-semibold">{doc.title}</h1>
-          {doc.page_count != null && (
-            <p className="mb-4 text-sm text-gray-500">
-              {doc.page_count} page{doc.page_count === 1 ? "" : "s"}
-            </p>
-          )}
-          <Reflow
-            blocks={doc.content_blocks}
-            plainText={doc.extracted_text}
-            textStyle={{
-              fontFamily: fontFamilyFor(charSet, settings.font_family),
-              fontSize: settings.font_size,
-              lineHeight: settings.line_height,
-            }}
-            onWordClick={handleWordClick}
-          />
-        </div>
-      )}
-
-      {doc && view === "pages" && (
-        // Full width regardless of the Reflow-only text-width setting — the
-        // zoom control below is Original Pages' own way to scale to the
-        // screen, independent of reading-column width preferences.
-        <div className="w-full">
-          <h1 className="mb-1 text-xl font-semibold">{doc.title}</h1>
-          <OriginalPages id={id} pageCount={doc.page_count ?? 1} onWordClick={handleWordClick} />
-        </div>
-      )}
 
       {popup && (
         <WordPopup
