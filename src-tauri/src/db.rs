@@ -16,6 +16,7 @@ pub fn open(app_data_dir: &Path) -> rusqlite::Result<Connection> {
     // added explicitly.
     ensure_column(&conn, "library", "extracted_text", "TEXT")?;
     ensure_column(&conn, "library", "content_blocks", "TEXT")?;
+    ensure_column(&conn, "library", "glossary_extracted", "INTEGER NOT NULL DEFAULT 0")?;
     Ok(conn)
 }
 

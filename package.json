@@ -9,7 +9,8 @@
     "preview": "vite preview",
     "tauri": "tauri",
     "build:sidecar": "bash scripts/build-sidecar.sh",
-    "dist:mac": "npm run build:sidecar && tauri build"
+    "dist:mac": "npm run build:dictionaries && npm run build:sidecar && tauri build",
+    "build:dictionaries": "bash scripts/build-dictionaries.sh"
   },
   "dependencies": {
     "@tauri-apps/api": "^2",

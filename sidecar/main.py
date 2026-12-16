@@ -16,7 +16,9 @@ from pydantic import BaseModel
 
 from anki_export import export_apkg
 from pdf_extract import NoTextLayerError, extract_content, render_page
+from paper_glossary import extract_glossary
 from segmentation import warm_up as warm_up_segmenter
+from segmentation import words as segment_words
 
 app = FastAPI(title="Midget Mandarin sidecar")
 
@@ -34,6 +36,10 @@ class PageRequest(BaseModel):
     path: str
     page_number: int
     dpi: int = 150
+
+
+class GlossaryRequest(BaseModel):
+    text: str
 
 
 class ExportAnkiRequest(BaseModel):
@@ -67,6 +73,11 @@ def page(req: PageRequest) -> dict:
         raise HTTPException(status_code=400, detail=str(e))
     except pymupdf.FileDataError as e:
         raise HTTPException(status_code=400, detail=f"could not read PDF: {e}")
+
+
+@app.post("/glossary")
+def glossary(req: GlossaryRequest) -> dict:
+    return {"pairs": extract_glossary(req.text, segment=segment_words)}
 
 
 @app.post("/export_anki")

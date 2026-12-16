@@ -2,9 +2,12 @@ mod ai;
 mod anki;
 mod cedict;
 mod db;
+mod glossary;
 mod library;
+mod lookup;
 mod settings;
 mod sidecar;
+mod specialist;
 mod vocab;
 
 use std::sync::Mutex;
@@ -33,6 +36,7 @@ pub fn run() {
         .setup(|app| {
             let resource_dir = app.path().resource_dir()?;
             app.manage(cedict::CedictDb(Mutex::new(cedict::open(&resource_dir))));
+            app.manage(specialist::SpecialistDb(Mutex::new(specialist::open(&resource_dir))));
 
             let app_data_dir = app.path().app_data_dir()?;
             let conn = db::open(&app_data_dir)?;
@@ -52,7 +56,9 @@ pub fn run() {
             library::get_document,
             library::get_page_image,
             library::delete_document,
-            vocab::lookup_word,
+            lookup::lookup_word,
+            glossary::save_correction,
+            glossary::delete_correction,
             vocab::add_vocab,
             vocab::remove_vocab,
             vocab::list_vocab,

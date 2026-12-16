@@ -36,10 +36,12 @@
     ],
     "category": "Education",
     "shortDescription": "Mandarin PDF reader with click-to-dictionary and Anki export",
-    "copyright": "Dictionary data: CC-CEDICT, CC BY-SA 4.0",
+    "copyright": "Dictionary data: CC-CEDICT and Wiktionary (CC BY-SA 4.0), Wikidata (CC0), Unicode Unihan",
     "resources": {
       "../sidecar/dist/midget-mandarin-sidecar/": "sidecar/",
-      "../data/cedict/cedict.sqlite": "cedict.sqlite"
+      "../data/cedict/cedict.sqlite": "cedict.sqlite",
+      "../data/specialist/specialist.sqlite": "specialist.sqlite",
+      "../data/specialist/idioms.txt": "idioms.txt"
     },
     "macOS": {
       "minimumSystemVersion": "11.0",

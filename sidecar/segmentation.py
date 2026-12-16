@@ -17,6 +17,7 @@ exactly the input string, whitespace included.
 
 import logging
 import os
+import re
 import sys
 import threading
 from pathlib import Path
@@ -119,7 +120,14 @@ def _jieba_tokens(text: str) -> list[list[str]]:
     return [[word, _bucket(word, flag)] for word, flag in pseg.cut(text)]
 
 
-def tag_tokens(text: str) -> list[list[str]]:
+# Latin words/numbers and ASCII punctuation. pkuseg mis-segments Chinese
+# next to ASCII brackets (线粒体自噬(mitophagy) → 线粒 / 体自 / 噬( …), and
+# technical text is full of them, so these runs are split off and only the
+# Chinese stretches between them go to the segmenter.
+_LATIN_RE = re.compile(r"[A-Za-z0-9]+(?:[.'’\-][A-Za-z0-9]+)*|[!-/:-@\[-`{-~]")
+
+
+def _segment_chinese(text: str) -> list[list[str]]:
     seg = _pkuseg()
     if seg is not None and text:
         tokens = _realign(text, seg.cut(text))
@@ -127,6 +135,103 @@ def tag_tokens(text: str) -> list[list[str]]:
             return tokens
         log.warning("pkuseg output didn't align with input; using jieba for this span")
     return _jieba_tokens(text)
+
+
+def _segment(text: str) -> list[list[str]]:
+    tokens: list[list[str]] = []
+    pos = 0
+    for m in _LATIN_RE.finditer(text):
+        if m.start() > pos:
+            tokens.extend(_segment_chinese(text[pos : m.start()]))
+        tokens.append([m.group(), "o"])
+        pos = m.end()
+    if pos < len(text):
+        tokens.extend(_segment_chinese(text[pos:]))
+    return tokens
+
+
+def words(text: str) -> list[str]:
+    """Plain segmented words, without idiom merging."""
+    return [w for w, _ in _segment(text)]
+
+
+# ---------------------------------------------------------------------------
+# Idiom underlining
+# ---------------------------------------------------------------------------
+# Idioms/proverbs (from CC-CEDICT and Wiktionary, built by
+# data/specialist/build_specialist.py) are merged into a single "i" token, so
+# the reader underlines them and a click looks up the whole phrase — the
+# segmenter would otherwise split 玉不琢不成器 into five unrelated words.
+
+_idioms: dict[str, list[str]] | None = None  # first character → idioms, longest first
+
+
+def _idiom_index() -> dict[str, list[str]]:
+    global _idioms
+    if _idioms is None:
+        path = os.environ.get("MIDGET_MANDARIN_IDIOMS") or str(
+            Path(__file__).resolve().parent.parent / "data" / "specialist" / "idioms.txt"
+        )
+        index: dict[str, list[str]] = {}
+        try:
+            with open(path, encoding="utf-8") as f:
+                for line in f:
+                    idiom = line.strip()
+                    if idiom:
+                        index.setdefault(idiom[0], []).append(idiom)
+        except OSError:
+            log.warning("idiom list not found at %s; idioms won't be underlined", path)
+        for group in index.values():
+            group.sort(key=len, reverse=True)
+        _idioms = index
+    return _idioms
+
+
+def mark_idioms(tokens: list[list[str]]) -> list[list[str]]:
+    index = _idiom_index()
+    if not index:
+        return tokens
+    text = "".join(t for t, _ in tokens)
+    spans: list[tuple[int, int]] = []
+    i = 0
+    while i < len(text):
+        for idiom in index.get(text[i], ()):
+            if text.startswith(idiom, i):
+                spans.append((i, i + len(idiom)))
+                i += len(idiom)
+                break
+        else:
+            i += 1
+    if not spans:
+        return tokens
+
+    # Rebuild: tokens outside spans keep their tags (split at a span edge if
+    # needed); everything inside a span becomes one idiom token.
+    out: list[list[str]] = []
+    pos = 0
+    span_iter = iter(spans)
+    span = next(span_iter, None)
+    for tok, tag in tokens:
+        tok_start, tok_end = pos, pos + len(tok)
+        cursor = tok_start
+        while cursor < tok_end:
+            if span and span[0] <= cursor < span[1]:
+                # inside a span: emit the idiom once, at its start
+                if cursor == span[0]:
+                    out.append([text[span[0]:span[1]], "i"])
+                cursor = min(span[1], tok_end)
+                if cursor == span[1]:
+                    span = next(span_iter, None)
+            else:
+                stop = min(tok_end, span[0]) if span and span[0] > cursor else tok_end
+                out.append([text[cursor:stop], tag])
+                cursor = stop
+        pos = tok_end
+    return out
+
+
+def tag_tokens(text: str) -> list[list[str]]:
+    return mark_idioms(_segment(text))
 
 
 jieba.setLogLevel(logging.WARNING)

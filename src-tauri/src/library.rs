@@ -9,7 +9,10 @@ use serde::Serialize;
 use tauri::{AppHandle, Manager, State};
 use tauri_plugin_dialog::DialogExt;
 
+use crate::cedict::{self, CedictDb};
+use crate::glossary;
 use crate::sidecar;
+use crate::specialist::{self, SpecialistDb};
 use crate::AppDb;
 
 #[derive(Serialize)]
@@ -181,34 +184,65 @@ fn persist_backfill(
 }
 
 #[tauri::command]
-pub async fn get_document(id: i64, app: AppHandle, db: State<'_, AppDb>) -> Result<DocumentText, String> {
+pub async fn get_document(
+    id: i64,
+    app: AppHandle,
+    db: State<'_, AppDb>,
+    cedict_db: State<'_, CedictDb>,
+    specialist_db: State<'_, SpecialistDb>,
+) -> Result<DocumentText, String> {
     let (title, character_set, page_count, extracted_text, blocks_text, filename) = {
         let conn = db.0.lock().unwrap();
         fetch_document_row(&conn, id)?
     };
 
-    if let Some(blocks_str) = blocks_text {
+    let doc = if let Some(blocks_str) = blocks_text {
         let content_blocks = serde_json::from_str(&blocks_str).unwrap_or(serde_json::Value::Null);
-        return Ok(DocumentText { title, character_set, page_count, extracted_text, content_blocks });
-    }
+        DocumentText { title, character_set, page_count, extracted_text, content_blocks }
+    } else {
+        // Imported before content_blocks existed (Phase 1) — backfill once by
+        // re-extracting from the still-stored PDF, then persist so this doesn't
+        // repeat on every open.
+        let path = library_dir(&app).join(&filename);
+        let result = sidecar::extract_content(&path).await?;
+        {
+            let conn = db.0.lock().unwrap();
+            persist_backfill(&conn, id, &result.text, &result.blocks, result.page_count)?;
+        }
+        DocumentText {
+            title,
+            character_set,
+            page_count: Some(result.page_count),
+            extracted_text: result.text,
+            content_blocks: result.blocks,
+        }
+    };
 
-    // Imported before content_blocks existed (Phase 1) — backfill once by
-    // re-extracting from the still-stored PDF, then persist so this doesn't
-    // repeat on every open.
-    let path = library_dir(&app).join(&filename);
-    let result = sidecar::extract_content(&path).await?;
-    {
+    // First open (also covers documents imported before glossaries existed):
+    // pull out the English the author gave for terms. Best-effort — a failure
+    // here shouldn't stop the document opening, and it's retried next time.
+    let needs_glossary: bool = {
         let conn = db.0.lock().unwrap();
-        persist_backfill(&conn, id, &result.text, &result.blocks, result.page_count)?;
+        conn.query_row("SELECT glossary_extracted = 0 FROM library WHERE id = ?1", [id], |r| r.get(0))
+            .unwrap_or(false)
+    };
+    if needs_glossary {
+        if let Ok(pairs) = sidecar::extract_glossary(&doc.extracted_text).await {
+            let chosen: Vec<(String, String, String)> = {
+                let cedict_conn = cedict_db.0.lock().unwrap();
+                let spec_conn = specialist_db.0.lock().unwrap();
+                let known = |w: &str| {
+                    cedict_conn.as_ref().is_some_and(|c| cedict::exists(c, w).unwrap_or(false))
+                        || spec_conn.as_ref().is_some_and(|c| specialist::exists(c, w).unwrap_or(false))
+                };
+                pairs.iter().map(|p| (glossary::pick_term(p, &known), p.english.clone(), p.context.clone())).collect()
+            };
+            let mut conn = db.0.lock().unwrap();
+            glossary::save_paper_glossary(&mut conn, id, &chosen).map_err(|e| e.to_string())?;
+        }
     }
 
-    Ok(DocumentText {
-        title,
-        character_set,
-        page_count: Some(result.page_count),
-        extracted_text: result.text,
-        content_blocks: result.blocks,
-    })
+    Ok(doc)
 }
 
 fn delete_row_and_get_filename(conn: &Connection, id: i64) -> Result<String, String> {

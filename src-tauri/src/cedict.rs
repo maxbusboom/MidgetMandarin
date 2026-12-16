@@ -40,7 +40,7 @@ pub struct DictEntry {
 /// Matches on either script, since a word clicked in a traditional-set
 /// document should still resolve against the same CC-CEDICT entry.
 pub fn lookup(conn: &Connection, word: &str) -> rusqlite::Result<Vec<DictEntry>> {
-    let mut stmt = conn.prepare(
+    let mut stmt = conn.prepare_cached(
         "SELECT traditional, simplified, pinyin, definition FROM dictionary \
          WHERE simplified = ?1 OR traditional = ?1",
     )?;
@@ -53,4 +53,10 @@ pub fn lookup(conn: &Connection, word: &str) -> rusqlite::Result<Vec<DictEntry>>
         })
     })?;
     rows.collect()
+}
+
+/// Whether CC-CEDICT has `word` as a headword in either script.
+pub fn exists(conn: &Connection, word: &str) -> rusqlite::Result<bool> {
+    conn.prepare_cached("SELECT 1 FROM dictionary WHERE simplified = ?1 OR traditional = ?1 LIMIT 1")?
+        .exists([word])
 }

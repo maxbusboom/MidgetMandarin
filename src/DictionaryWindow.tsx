@@ -5,6 +5,7 @@ import { WordLookupPanel } from "./WordLookup";
 interface WordSelected {
   word: string;
   context: string | null;
+  offset?: number | null;
   sourceDocId: number | null;
 }
 
@@ -19,6 +20,7 @@ export function DictionaryWindow() {
       ? {
           word: initial.get("word")!,
           context: initial.get("context"),
+          offset: initial.get("offset") ? Number(initial.get("offset")) : null,
           sourceDocId: initial.get("docId") ? Number(initial.get("docId")) : null,
         }
       : null,
@@ -38,6 +40,7 @@ export function DictionaryWindow() {
         <WordLookupPanel
           word={selection.word}
           context={selection.context ?? undefined}
+          offset={selection.offset ?? undefined}
           sourceDocId={selection.sourceDocId}
         />
       ) : (

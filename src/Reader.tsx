@@ -6,7 +6,8 @@ import { WordPopup } from "./WordPopup";
 import { ChatPanel } from "./ChatPanel";
 import { fontFamilyFor, ReadingSettingsPopover, useReadingSettings } from "./ReadingSettings";
 
-type Bucket = "n" | "v" | "a" | "o";
+// "i" = idiom/proverb the sidecar merged into one token (sidecar/segmentation.py).
+type Bucket = "n" | "v" | "a" | "o" | "i";
 type Token = [string, Bucket];
 type ContentItem =
   | { type: "text"; tokens: Token[] }
@@ -36,7 +37,11 @@ interface PageImage {
   words: WordBox[];
 }
 
-type WordClick = (word: string, position: { x: number; y: number }, context?: string) => void;
+// `offset` is where `word` starts in `context`, in characters (code points),
+// so the lookup can find longer phrases around the click.
+type WordClick = (word: string, position: { x: number; y: number }, context?: string, offset?: number) => void;
+
+const charLength = (s: string) => Array.from(s).length;
 
 // Faint per PLAN.md's "faintly highlighted" — light tints only, everything
 // else (particles, punctuation, numbers, ...) stays plain.
@@ -45,6 +50,7 @@ const BUCKET_CLASS: Record<Bucket, string> = {
   v: "bg-emerald-100",
   a: "bg-fuchsia-100",
   o: "",
+  i: "underline decoration-amber-500 decoration-dotted decoration-2 underline-offset-4",
 };
 
 function Reflow({
@@ -80,19 +86,24 @@ function Reflow({
               <span key={itemIdx}>
                 {(() => {
                   const sentenceContext = item.tokens.map(([t]) => t).join("");
-                  return item.tokens.map(([text, bucket], tokenIdx) =>
-                    text.trim() ? (
+                  let offset = 0;
+                  return item.tokens.map(([text, bucket], tokenIdx) => {
+                    const tokenOffset = offset;
+                    offset += charLength(text);
+                    return text.trim() ? (
                       <span
                         key={tokenIdx}
-                        onClick={(e) => onWordClick(text, { x: e.clientX, y: e.clientY }, sentenceContext)}
+                        onClick={(e) =>
+                          onWordClick(text, { x: e.clientX, y: e.clientY }, sentenceContext, tokenOffset)
+                        }
                         className={`cursor-pointer hover:underline ${BUCKET_CLASS[bucket]}`}
                       >
                         {text}
                       </span>
                     ) : (
                       <span key={tokenIdx}>{text}</span>
-                    ),
-                  );
+                    );
+                  });
                 })()}
               </span>
             ),
@@ -110,7 +121,12 @@ const OVERLAY_BUCKET_CLASS: Record<Bucket, string> = {
   v: "bg-emerald-300/40",
   a: "bg-fuchsia-300/40",
   o: "",
+  i: "border-b-2 border-dotted border-amber-500",
 };
+
+// Neighbouring words on the page stand in for a sentence: enough for the
+// lookup to spot a compound or idiom the click is part of.
+const PAGE_CONTEXT_WORDS = 10;
 
 const ZOOM_MIN = 0.5;
 const ZOOM_MAX = 2;
@@ -188,7 +204,11 @@ function PageSlot({
           {page.words.map((w, i) => (
             <div
               key={i}
-              onClick={(e) => onWordClick(w.text, { x: e.clientX, y: e.clientY })}
+              onClick={(e) => {
+                const before = page.words.slice(Math.max(0, i - PAGE_CONTEXT_WORDS), i).map((x) => x.text).join("");
+                const after = page.words.slice(i, i + PAGE_CONTEXT_WORDS + 1).map((x) => x.text).join("");
+                onWordClick(w.text, { x: e.clientX, y: e.clientY }, before + after, charLength(before));
+              }}
               title={w.text}
               className={`absolute cursor-pointer hover:bg-yellow-300/40 ${OVERLAY_BUCKET_CLASS[w.pos]}`}
               style={{
@@ -346,11 +366,14 @@ function OriginalPages({
 export function Reader({ id, onBack }: { id: number; onBack: () => void }) {
   const [doc, setDoc] = useState<DocumentText | null>(null);
   const [charSet, setCharSet] = useState<"simplified" | "traditional">("simplified");
-  const [view, setView] = useState<"reflow" | "pages">("reflow");
+  const [view, setView] = useState<"reflow" | "pages">("pages");
   const [error, setError] = useState("");
-  const [popup, setPopup] = useState<{ word: string; position: { x: number; y: number }; context?: string } | null>(
-    null,
-  );
+  const [popup, setPopup] = useState<{
+    word: string;
+    position: { x: number; y: number };
+    context?: string;
+    offset?: number;
+  } | null>(null);
   const [showSettings, setShowSettings] = useState(false);
   const [showChat, setShowChat] = useState(false);
   const { settings, update: updateSettings } = useReadingSettings();
@@ -367,14 +390,19 @@ export function Reader({ id, onBack }: { id: number; onBack: () => void }) {
   // If the dictionary has been detached into its own window (Phase 6),
   // route clicks there via a broadcast event instead of opening the inline
   // popup — otherwise both would show for the same click.
-  async function handleWordClick(word: string, position: { x: number; y: number }, context?: string) {
+  async function handleWordClick(
+    word: string,
+    position: { x: number; y: number },
+    context?: string,
+    offset?: number,
+  ) {
     const dictWindow = await WebviewWindow.getByLabel("dictionary");
     if (dictWindow) {
-      await emit("word-selected", { word, context: context ?? null, sourceDocId: id });
+      await emit("word-selected", { word, context: context ?? null, offset: offset ?? null, sourceDocId: id });
       await dictWindow.setFocus();
       return;
     }
-    setPopup({ word, position, context });
+    setPopup({ word, position, context, offset });
   }
 
   async function handleDetachChat() {
@@ -401,16 +429,16 @@ export function Reader({ id, onBack }: { id: number; onBack: () => void }) {
         <div className="flex gap-3 text-sm">
           <div className="flex gap-1">
             <button
-              onClick={() => setView("reflow")}
-              className={`rounded px-2 py-1 ${view === "reflow" ? "bg-blue-600 text-white" : "bg-gray-100"}`}
-            >
-              Reflow
-            </button>
-            <button
               onClick={() => setView("pages")}
               className={`rounded px-2 py-1 ${view === "pages" ? "bg-blue-600 text-white" : "bg-gray-100"}`}
             >
               Original Pages
+            </button>
+            <button
+              onClick={() => setView("reflow")}
+              className={`rounded px-2 py-1 ${view === "reflow" ? "bg-blue-600 text-white" : "bg-gray-100"}`}
+            >
+              Reflow
             </button>
           </div>
           {view === "reflow" && (
@@ -503,6 +531,7 @@ export function Reader({ id, onBack }: { id: number; onBack: () => void }) {
           word={popup.word}
           position={popup.position}
           context={popup.context}
+          offset={popup.offset}
           sourceDocId={id}
           onClose={() => setPopup(null)}
         />

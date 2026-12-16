@@ -5,7 +5,6 @@
 //! PyInstaller-frozen sidecar (scripts/build-sidecar.sh) bundled in the app's
 //! resources, so the user doesn't need Python installed.
 
-#[allow(unused_imports)]
 use std::path::{Path, PathBuf};
 use std::process::{Child, Command};
 use std::sync::Mutex;
@@ -13,6 +12,16 @@ use std::sync::Mutex;
 pub const SIDECAR_PORT: u16 = 7420;
 
 pub struct SidecarProcess(pub Mutex<Option<Child>>);
+
+/// The idiom list the sidecar underlines at import (data/specialist/idioms.txt,
+/// bundled as a resource in release builds).
+fn idioms_path(_resource_dir: &Path) -> PathBuf {
+    if cfg!(debug_assertions) {
+        PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../data/specialist/idioms.txt")
+    } else {
+        _resource_dir.join("idioms.txt")
+    }
+}
 
 #[cfg(debug_assertions)]
 fn command(_resource_dir: &Path) -> Command {
@@ -44,6 +53,7 @@ pub fn spawn(resource_dir: &Path) -> std::io::Result<Child> {
     command(resource_dir)
         .env("MIDGET_MANDARIN_SIDECAR_PORT", SIDECAR_PORT.to_string())
         .env("MIDGET_MANDARIN_EXIT_WITH_PARENT", "1")
+        .env("MIDGET_MANDARIN_IDIOMS", idioms_path(resource_dir))
         .spawn()
 }
 
@@ -86,6 +96,13 @@ pub async fn extract_content(path: &std::path::Path) -> Result<ExtractResult, St
         .to_string();
     let blocks = value["blocks"].take();
     Ok(ExtractResult { page_count, text, blocks })
+}
+
+/// Author-glossed terms in `text` (线粒体自噬(mitophagy)), each with its
+/// candidate term boundaries for glossary::pick_term.
+pub async fn extract_glossary(text: &str) -> Result<Vec<crate::glossary::ExtractedPair>, String> {
+    let mut value = post_json("/glossary", serde_json::json!({ "text": text })).await?;
+    serde_json::from_value(value["pairs"].take()).map_err(|e| format!("bad /glossary response: {e}"))
 }
 
 pub async fn render_page(path: &std::path::Path, page_number: i64, dpi: u32) -> Result<serde_json::Value, String> {

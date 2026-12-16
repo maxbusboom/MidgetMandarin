@@ -35,3 +35,7 @@ data/library
 sidecar/dist
 sidecar/build
 sidecar/pkuseg_models
+
+# Dictionary build downloads and outputs (scripts/build-dictionaries.sh)
+data/specialist/sources
+data/specialist/idioms.txt
