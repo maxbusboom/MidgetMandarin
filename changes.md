@@ -1,10 +1,10 @@
 # Changes
 
-A log of code changes made with Claude, newest last. Each entry says what changed, where, and why.
+A log of code changes made with Claude, newest last. Each entry gives its date (from the git commit), what changed, where, and why.
 
 ---
 
-## 1. Mac application and installer (commit 20efdab)
+## 1. Mac application and installer — 2026-12-03 (commit 20efdab)
 
 **Goal:** build Midget Mandarin as a standalone macOS app with a DMG installer.
 
@@ -22,7 +22,7 @@ A log of code changes made with Claude, newest last. Each entry says what change
 - **`package.json`**: adds the `build:sidecar` and `dist:mac` scripts.
 - **`.gitignore`**: ignores the PyInstaller output.
 
-## 2. pkuseg word segmentation (commit 263a0a2)
+## 2. pkuseg word segmentation — 2026-12-15 (commit 263a0a2)
 
 **Goal:** a more accurate Chinese word splitter than jieba, especially for technical text.
 
@@ -38,7 +38,7 @@ A log of code changes made with Claude, newest last. Each entry says what change
 - **`sidecar/requirements.txt`**: adds `spacy-pkuseg==1.0.2`.
 - **`sidecar/pdf_extract.py`**: comment updates only.
 
-## 3. Multi-pass word lookup (commit c2e8bf3)
+## 3. Multi-pass word lookup — 2026-12-15 (commit c2e8bf3)
 
 **Goal:** better translations for scientific, mathematical and literary text. Clicking a word now checks several sources in order, and every lookup also shows a word and character breakdown.
 
@@ -119,7 +119,7 @@ A log of code changes made with Claude, newest last. Each entry says what change
 ### Also included in this commit
 - **`offline-dictionary-pipeline/`**: the earlier draft, now superseded. It includes a `__pycache__/*.pyc` file and can be deleted.
 
-## 4. Original Pages is the default view (included in commit c2e8bf3)
+## 4. Original Pages is the default view — 2026-12-15 (included in commit c2e8bf3)
 
 **Goal:** documents open showing the PDF's own pages instead of reflowed text.
 
@@ -128,11 +128,11 @@ A log of code changes made with Claude, newest last. Each entry says what change
   - The **Original Pages** button now comes before **Reflow** in the toggle.
   - The choice is not saved, so each document opens in Original Pages.
 
-## 5. Added this changes log
+## 5. Added this changes log — 2026-12-15 (commit b69ac53)
 
 - **`changes.md`** (new): this file. From now on, each code change made with Claude gets an entry here.
 
-## 6. Removed the superseded draft folder
+## 6. Removed the superseded draft folder — 2026-12-15 (commit b69ac53)
 
 **Goal:** remove dead code that commit c2e8bf3 picked up by accident.
 
@@ -144,3 +144,7 @@ A log of code changes made with Claude, newest last. Each entry says what change
   - `data/specialist/`
   - `sidecar/paper_glossary.py`
   - `src-tauri/src/lookup.rs`
+
+## 7. Added dates to this log — 2026-12-15
+
+- **`changes.md`**: every entry heading now carries its date, taken from the commit's git date.
