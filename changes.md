@@ -580,3 +580,22 @@ Interjections, onomatopoeia, morphemes and punctuation stay uncoloured.
 
 - Commit 4e30991 picked up `sidecar/tests/__pycache__/*.pyc`. These are removed from git (the files stay on disk).
 - `.gitignore` now ignores every `__pycache__/` folder, not only `sidecar/__pycache__`.
+
+## 18. A real README — 2026-12-17 (uncommitted)
+
+**Goal:** replace the unchanged Tauri starter-template README ("Tauri + React + Typescript … Recommended IDE Setup") with one that describes this project.
+
+### Changes
+- **`README.md`** rewritten:
+  - **About the app:** what it does, a feature list, and how it works (shell, interface, Python sidecar, dictionaries; where user data is stored).
+  - **Building:**
+    - requirements;
+    - first-time setup in the order that works (`tauri dev` needs the dictionaries and the frozen sidecar to exist, and the Python environment must be made with 3.12, since macOS's `python3` is 3.9);
+    - development and release builds;
+    - how to export the optional LTP models.
+  - **Testing:** how to run the tests, with current word-splitting results.
+  - **Project layout.**
+  - **Licences**, with two flags:
+    - PyMuPDF is AGPL-3.0, so a distributed build must make its source available (or use a commercial licence);
+    - LTP's models are for research use only.
+- The project has no licence file of its own; the README says so rather than inventing one.
