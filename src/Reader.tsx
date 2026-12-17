@@ -2,6 +2,7 @@ import { useEffect, useRef, useState } from "react";
 import { invoke } from "@tauri-apps/api/core";
 import { emit, listen } from "@tauri-apps/api/event";
 import { WebviewWindow } from "@tauri-apps/api/webviewWindow";
+import { HighlightIntensity } from "./HighlightIntensity";
 import { WordPopup } from "./WordPopup";
 import { ChatPanel } from "./ChatPanel";
 import { fontFamilyFor, ReadingSettingsPopover, useReadingSettings } from "./ReadingSettings";
@@ -54,6 +55,7 @@ function HighlightLegend() {
           <X size={13} />
         </button>
       </div>
+      <HighlightIntensity className="mb-1 px-1.5 py-1" />
       {POS_CATEGORIES.map((c) => {
         const on = !off.has(c.id);
         return (

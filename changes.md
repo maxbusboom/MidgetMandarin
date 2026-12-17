@@ -145,11 +145,11 @@ A log of code changes made with Claude, newest last. Each entry gives its date (
   - `sidecar/paper_glossary.py`
   - `src-tauri/src/lookup.rs`
 
-## 7. Added dates to this log — 2026-12-15
+## 7. Added dates to this log — 2026-12-15 (commit 886a5cb)
 
 - **`changes.md`**: every entry heading now carries its date, taken from the commit's git date.
 
-## 8. Interface redesign: themes, dark mode, new fonts, sidebar, Settings screen — 2026-12-16 (uncommitted)
+## 8. Interface redesign: themes, dark mode, new fonts, sidebar, Settings screen — 2026-12-16 (commit 63bfc50)
 
 **Goal:** a better-looking interface that uses the whole screen in fullscreen, with one colour system, better fonts, dark mode, several themes to choose from, and a proper Settings screen.
 
@@ -223,7 +223,7 @@ A log of code changes made with Claude, newest last. Each entry gives its date (
 - **`src-tauri/capabilities/default.json`**: allows `core:window:allow-set-theme` (title bar follows the mode).
 - **`src-tauri/tauri.conf.json`**: the window opens at 1200×800, with a minimum size of 900×600.
 
-## 9. Softer, theme-matched word highlighting with a colour key — 2026-12-16 (uncommitted)
+## 9. Softer, theme-matched word highlighting with a colour key — 2026-12-16 (commit ff2a3a4)
 
 **Goal:** make the noun/verb/adjective highlighting less intense, colour it to match each theme, and show what the colours mean.
 
@@ -247,7 +247,7 @@ A log of code changes made with Claude, newest last. Each entry gives its date (
   - New "Show colour key" switch under Appearance, shown while highlighting is on.
   - Each theme card shows that theme's three highlight colours.
 
-## 10. Re-joining split words (恶性 + 肿瘤 → 恶性肿瘤), and colouring 区别词 as adjectives — 2026-12-16 (uncommitted)
+## 10. Re-joining split words (恶性 + 肿瘤 → 恶性肿瘤), and colouring 区别词 as adjectives — 2026-12-16 (commit ff2a3a4)
 
 **Goal:** fix words the splitter breaks apart. One fragment came out uncoloured beside a coloured word (恶性 / 肿瘤), and a click looked up only half the word. The rule: an uncoloured fragment is joined to its left or right neighbour when the two together are a CC-CEDICT word, otherwise left alone.
 
@@ -285,7 +285,7 @@ A log of code changes made with Claude, newest last. Each entry gives its date (
 - **Original Pages** view uses the new splitting immediately (words are worked out when a page is shown).
 - **Reflow** view of documents imported earlier keeps the old splitting until the PDF is re-imported, because its words were stored at import.
 
-## 11. Re-joining words split into two coloured halves (线 + 粒体 → 线粒体) — 2026-12-16 (uncommitted)
+## 11. Re-joining words split into two coloured halves (线 + 粒体 → 线粒体) — 2026-12-16 (commit ff2a3a4)
 
 **Goal:** extend entry 10 to splits where both halves got a colour, e.g. 线/n + 粒体/n. Entry 10 only joined uncoloured fragments.
 
@@ -317,7 +317,7 @@ Two adjacent coloured tokens are joined only when the pair is a CC-CEDICT word *
 - **Needs a restart:** the sidecar must be restarted to pick this up (restart `npm run tauri dev`). After that, Original Pages view uses it immediately.
 - **Reflow:** documents imported earlier need re-importing.
 
-## 12. Colours for every part of speech, and switches to turn highlighting on and off — 2026-12-16 (uncommitted)
+## 12. Colours for every part of speech, and switches to turn highlighting on and off — 2026-12-16 (commit ff2a3a4)
 
 **Goal:** colour all the main parts of speech, not just nouns, verbs and adjectives, and make highlighting easy to switch on and off, as a whole and per category.
 
@@ -366,7 +366,7 @@ Interjections, onomatopoeia, morphemes and punctuation stay uncoloured.
 - **Original Pages:** shows the new categories once the sidecar restarts (restart `npm run tauri dev`).
 - **Reflow:** documents imported earlier show only noun, verb and adjective colours until re-imported.
 
-## 13. Neural word splitter (ONNX) and hard test cases — 2026-12-17 (uncommitted)
+## 13. Neural word splitter (ONNX) and hard test cases — 2026-12-17 (commit 4e30991)
 
 **Goal:** split words and tag parts of speech from context, using a small transformer that runs on the Mac without PyTorch, and measure it against the old splitter on cases written to be hard.
 
@@ -441,7 +441,7 @@ Interjections, onomatopoeia, morphemes and punctuation stay uncoloured.
 - **Original Pages:** uses it straight away.
 - **Reflow:** documents imported earlier keep their old split until re-imported.
 
-## 14. Word splitter setting: pkuseg, LTP base, LTP small or your AI model — 2026-12-17 (uncommitted)
+## 14. Word splitter setting: pkuseg, LTP base, LTP small or your AI model — 2026-12-17 (commit 4e30991)
 
 **Goal:** let the user choose how text is split into words, with a short explanation of what the splitter does for them.
 
@@ -515,3 +515,68 @@ Interjections, onomatopoeia, morphemes and punctuation stay uncoloured.
   - Overrides replace a block's word boxes.
   - `/finalize` rejects a split with missing characters.
 - **Not yet run against a real AI provider**, since that spends the user's credits. Reply parsing and checking are covered by tests.
+
+## 15. Highlight intensity slider — 2026-12-17 (committed in "Add highlight intensity slider with previews")
+
+**Goal:** let the user make the part-of-speech colours fainter or stronger, without the highlights or the words under them ever becoming unreadable or invisible.
+
+### What the user sees
+- **Where:** a Faint ↔ Strong slider in **Settings → Appearance** ("Highlight intensity") and at the top of the reader's colour key. It only appears while highlighting is on.
+- **Behaviour:** double-click resets it. The midpoint is the previous look, so nothing changes until it's moved.
+
+### How the limits were set
+- **The scale:** the slider maps 0 / 50 / 100 to these fixed opacities per view and mode:
+
+  | | Light | Dark |
+  |---|---|---|
+  | Reflow tints | 0.075 / 0.10 / 0.30 | 0.06 / 0.14 / 0.34 |
+  | Page overlays | 0.08 / 0.20 / 0.55 | 0.12 / 0.24 / 0.55 |
+  | Idiom underline | 0.40 / 0.75 / 1 | 0.45 / 0.80 / 1 |
+
+- **Faint end:** measured, not guessed. It's the lowest opacity at which every colour of every theme still differs visibly from the page (CIE76 ΔE ≥ 3; worst case 3.1, Graphite's preposition colour in dark mode). Grey particles needed the most.
+- **Strong end in Reflow:** body text keeps at least 5.9:1 contrast on its tint in every theme and mode (WCAG AA asks 4.5:1; worst case Sepia dark, prepositions).
+- **Strong end on Original Pages:** the coloured boxes sit on top of the page image, so a strong colour would cover the printed words. They are now blended with the page instead:
+  - **Normal pages (`multiply`):** white paper takes the tint and black text stays black.
+  - **Inverted dark pages (`screen`):** light text stays light.
+
+  So the printed words keep their own colour at any setting. At the default opacity the paper looks the same as before, and text under a highlight is now slightly crisper.
+
+### Changes
+- **`src/theme.ts`:**
+  - New `hlIntensity` appearance setting (0–100, default 50), kept with the other appearance settings and shared across windows.
+  - New `HL_ALPHA_RANGE` holds the limits above.
+  - `applyAppearance` sets `--hl-alpha`, `--hl-overlay-alpha` and `--hl-underline-alpha` from the setting.
+- **`src/index.css`:**
+  - Page overlays (`.ov-hover`) blend with `multiply`, or `screen` on inverted dark pages.
+  - The fixed opacities remain only as defaults before theme.ts runs.
+- **`src/HighlightIntensity.tsx`** (new): the slider.
+- **`src/Settings.tsx`:** new "Highlight intensity" row; the Reading preview shows the change live.
+- **`src/Reader.tsx`:** the slider in the colour key.
+
+### Checks
+- **Contrast and visibility:** a script computes the limits against every theme's real colours (described above). It lives in the scratchpad and isn't committed.
+- **Build:** the type check and production build pass.
+- **Not yet seen on screen.**
+
+## 16. Preview text for the highlight intensity — 2026-12-17 (committed in "Add highlight intensity slider with previews")
+
+**Goal:** show how the highlights will look at the chosen intensity before opening a PDF.
+
+### Changes
+- **`src/Settings.tsx`**: new `HighlightPreview` under the "Highlight intensity" slider in Settings → Appearance. It shows the example sentence (every part of speech plus an idiom) in two panels, both updating live as the slider moves:
+  - **Reflow:** the sentence on the app background, tinted the way the Reflow view tints text.
+  - **Original page:** a stand-in PDF page, drawn the same way the Original view draws a real page:
+    - white paper and black serif type (Songti / Noto Serif SC);
+    - the dark-mode page treatment (`.pdf-page`: dimmed or inverted);
+    - transparent overlay boxes (`ov-*`) on top, blended with the paper as on a real page (multiply, or screen on inverted pages).
+- The `isolate` on the page panel keeps the blend to its own paper, as each page image does in the reader.
+
+### Checks
+- The type check and production build pass. Not yet seen on screen.
+
+## 17. Stop tracking Python cache files — 2026-12-17 (committed in "Add highlight intensity slider with previews")
+
+**Goal:** keep compiled Python files out of git.
+
+- Commit 4e30991 picked up `sidecar/tests/__pycache__/*.pyc`. These are removed from git (the files stay on disk).
+- `.gitignore` now ignores every `__pycache__/` folder, not only `sidecar/__pycache__`.

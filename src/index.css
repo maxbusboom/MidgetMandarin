@@ -31,7 +31,8 @@
 }
 
 /* Status colours vary by mode only. Highlight colours ("r g b" triples,
-   --hl-n/v/a/i) are set per theme by theme.ts; these are their opacities,
+   --hl-n/v/a/i) are set per theme by theme.ts; these are their default
+   opacities (theme.ts overrides them from the intensity setting),
    kept low so the text stays the focus. */
 :root {
   --mm-danger: #b42318;
@@ -139,6 +140,12 @@
 /* Hover beats the switched-off rules above (same specificity, later). */
 :root[data-highlights] .word-hover:hover { background: var(--color-accent-soft); }
 :root[data-highlights] .ov-hover:hover { background: color-mix(in srgb, var(--color-accent) 25%, transparent); }
+/* Page overlays sit on top of the page image: blend them with it so the
+   printed text keeps its own colour at any highlight intensity — multiply
+   tints white paper and leaves black text black; on inverted dark pages
+   (light text on dark) screen does the same the other way round. */
+.ov-hover { mix-blend-mode: multiply; }
+:root.dark[data-pages="invert"] .ov-hover { mix-blend-mode: screen; }
 
 /* White PDF pages in dark mode: optionally dimmed or inverted. */
 :root.dark[data-pages="dim"] .pdf-page { filter: brightness(0.82) contrast(1.05); }

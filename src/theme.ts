@@ -207,6 +207,8 @@ export interface Appearance {
   legend: boolean;
   // Parts of speech switched off individually (from the colour key).
   posOff: PosCategory[];
+  // Highlight strength, 0 (faint) to 100 (strong); 50 is the designed look.
+  hlIntensity: number;
 }
 
 export const DEFAULT_APPEARANCE: Appearance = {
@@ -216,7 +218,30 @@ export const DEFAULT_APPEARANCE: Appearance = {
   darkPages: "dim",
   legend: true,
   posOff: [],
+  hlIntensity: 50,
 };
+
+// Opacity of the highlight colours at intensity 0, 50 and 100, per view and
+// mode. The ends are limits, not just a scale:
+// - the low end is the least opacity at which every theme's every colour
+//   still differs visibly from the page (CIE76 ΔE ≥ 3);
+// - Reflow tints sit behind the text, so the high end is capped where body
+//   text keeps at least 5.9:1 contrast on the tint in every theme (WCAG AA
+//   asks 4.5:1);
+// - page overlays are blended with the page (index.css, .ov-hover: multiply,
+//   or screen on inverted dark pages), so printed text keeps its own colour
+//   at any opacity and can go higher.
+const HL_ALPHA_RANGE = {
+  reflow: { light: [0.075, 0.1, 0.3], dark: [0.06, 0.14, 0.34] },
+  overlay: { light: [0.08, 0.2, 0.55], dark: [0.12, 0.24, 0.55] },
+  underline: { light: [0.4, 0.75, 1], dark: [0.45, 0.8, 1] },
+} as const;
+
+function alphaAt([low, mid, high]: readonly [number, number, number], intensity: number): number {
+  const t = Math.min(100, Math.max(0, intensity)) / 50;
+  const a = t <= 1 ? low + (mid - low) * t : mid + (high - mid) * (t - 1);
+  return Math.round(a * 1000) / 1000;
+}
 
 // localStorage rather than the app database: it is readable synchronously
 // before the first paint (no flash of the wrong theme) and is shared by the
@@ -263,6 +288,10 @@ export function applyAppearance(a: Appearance) {
   // A space-separated list, matched in index.css with [data-hl-off~="d"].
   root.dataset.hlOff = a.posOff.join(" ");
   root.dataset.pages = a.darkPages;
+  const mode = dark ? "dark" : "light";
+  root.style.setProperty("--hl-alpha", String(alphaAt(HL_ALPHA_RANGE.reflow[mode], a.hlIntensity)));
+  root.style.setProperty("--hl-overlay-alpha", String(alphaAt(HL_ALPHA_RANGE.overlay[mode], a.hlIntensity)));
+  root.style.setProperty("--hl-underline-alpha", String(alphaAt(HL_ALPHA_RANGE.underline[mode], a.hlIntensity)));
 }
 
 // Native title bar follows the chosen mode; "system" hands it back to macOS.

@@ -2,6 +2,7 @@ import { useEffect, useState, type ReactNode } from "react";
 import { getVersion } from "@tauri-apps/api/app";
 import { Check, Monitor, Moon, Sun } from "lucide-react";
 import { AiSettingsSection } from "./AiSettings";
+import { HighlightIntensity } from "./HighlightIntensity";
 import { SplitterSettingsSection } from "./SplitterSettings";
 import { fontFamilyFor, ReadingControls, useReadingSettings } from "./ReadingSettings";
 import { isDark, POS_CATEGORIES, THEMES, useAppearanceContext, type Theme } from "./theme";
@@ -83,6 +84,48 @@ const PREVIEW: [string, string][] = [
   ["结果", "hl-n"], ["非常", "hl-d"], ["清楚", "hl-a"], ["，", ""], ["可谓", ""], ["一举两得", "hl-i"], ["。", ""],
 ];
 
+/** The example sentence as both reader views draw it, so the highlight
+ * intensity can be judged before opening a document: Reflow tints behind
+ * the text, and a stand-in PDF page (white paper, black serif type, the
+ * dark-mode page treatment) with the same blended overlay boxes the
+ * Original view puts on top of a real page. */
+function HighlightPreview() {
+  return (
+    <div className="grid gap-3 sm:grid-cols-2">
+      <figure>
+        <figcaption className="mb-1.5 text-xs text-faint">Reflow</figcaption>
+        <div className="font-zh-simplified rounded-lg border border-line bg-app px-4 py-3 text-[15px] leading-loose text-fg">
+          {PREVIEW.map(([text, cls], i) => (
+            <span key={i} className={cls}>
+              {text}
+            </span>
+          ))}
+        </div>
+      </figure>
+      <figure>
+        <figcaption className="mb-1.5 text-xs text-faint">Original page</figcaption>
+        {/* isolate: the overlays blend with this paper only, as on a page */}
+        <div className="relative isolate overflow-hidden rounded-lg border border-line text-[15px] leading-loose">
+          <div aria-hidden className="pdf-page bg-white px-4 py-3 text-black" style={{ fontFamily: PAGE_FONT }}>
+            {PREVIEW.map(([text], i) => (
+              <span key={i}>{text}</span>
+            ))}
+          </div>
+          <div className="absolute inset-0 px-4 py-3 text-transparent select-none" style={{ fontFamily: PAGE_FONT }}>
+            {PREVIEW.map(([text, cls], i) => (
+              <span key={i} className={`ov-hover ${cls.replace("hl-", "ov-")}`}>
+                {text}
+              </span>
+            ))}
+          </div>
+        </div>
+      </figure>
+    </div>
+  );
+}
+
+const PAGE_FONT = '"Songti SC", "Noto Serif SC", "STSong", serif';
+
 export function Settings() {
   const { appearance, update } = useAppearanceContext();
   const { settings, update: updateReading } = useReadingSettings();
@@ -131,6 +174,16 @@ export function Settings() {
             <Row label="Highlight parts of speech" hint="Faint tints for nouns, verbs, particles and more while reading. Also the highlighter button in the reader.">
               <Toggle label="Highlight parts of speech" checked={appearance.highlights} onChange={(highlights) => update({ highlights })} />
             </Row>
+            {appearance.highlights && (
+              <div className="py-3">
+                <Row label="Highlight intensity" hint="Words stay readable and colours stay visible at every setting. Also in the reader's colour key.">
+                  <HighlightIntensity className="w-56" />
+                </Row>
+                <div className="mt-3">
+                  <HighlightPreview />
+                </div>
+              </div>
+            )}
             {appearance.highlights && (
               <div className="py-3">
                 <div className="text-sm font-medium text-fg">Parts of speech to colour</div>
