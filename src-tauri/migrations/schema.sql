@@ -15,7 +15,8 @@ CREATE TABLE IF NOT EXISTS library (
     character_set  TEXT NOT NULL DEFAULT 'simplified' CHECK (character_set IN ('simplified', 'traditional')),
     extracted_text TEXT,
     content_blocks TEXT,
-    glossary_extracted INTEGER NOT NULL DEFAULT 0
+    glossary_extracted INTEGER NOT NULL DEFAULT 0,
+    segmenter      TEXT  -- local splitter the stored tokens came from (splitter.rs)
 );
 
 CREATE TABLE IF NOT EXISTS vocab (
@@ -50,4 +51,15 @@ CREATE TABLE IF NOT EXISTS user_glossary (
     pinyin     TEXT NOT NULL DEFAULT '',
     english    TEXT NOT NULL,
     updated_at TEXT NOT NULL DEFAULT (strftime('%Y-%m-%dT%H:%M:%fZ', 'now'))
+);
+
+-- Word splits from the user's AI model (Settings → Word splitter), one row
+-- per paragraph and model, so a paragraph is only ever paid for once.
+-- `tokens` is the reader token list ([[word, category], …]) the sidecar
+-- checked against `text` (sidecar /finalize).
+CREATE TABLE IF NOT EXISTS ai_splits (
+    text      TEXT NOT NULL,
+    model_key TEXT NOT NULL,
+    tokens    TEXT NOT NULL,
+    PRIMARY KEY (text, model_key)
 );

@@ -9,10 +9,12 @@ use serde::Serialize;
 use tauri::{AppHandle, Manager, State};
 use tauri_plugin_dialog::DialogExt;
 
+use crate::ai;
 use crate::cedict::{self, CedictDb};
 use crate::glossary;
 use crate::sidecar;
 use crate::specialist::{self, SpecialistDb};
+use crate::splitter;
 use crate::AppDb;
 
 #[derive(Serialize)]
@@ -34,6 +36,10 @@ pub struct DocumentText {
     /// Per-page interleaved text/image blocks for the reflow view — opaque
     /// JSON parsed straight from what's stored (see sidecar::ExtractResult).
     content_blocks: serde_json::Value,
+    /// Paragraphs the AI splitter is still working on (Settings → Word
+    /// splitter → your AI model); 0 otherwise. Progress arrives as
+    /// `ai-split-progress` events.
+    ai_split_pending: usize,
 }
 
 fn library_dir(app: &AppHandle) -> PathBuf {
@@ -118,10 +124,14 @@ async fn import_path(app: &AppHandle, db: &State<'_, AppDb>, source_path: &Path)
     // alive across it — rusqlite::Connection isn't Send, and Tauri commands
     // require their whole future to be Send, so nothing that touches `conn`
     // can straddle an `.await`.
-    let (stored_filename, page_count, text, blocks) = copy_and_extract(&dir, source_path).await?;
+    let segmenter = {
+        let conn = db.0.lock().unwrap();
+        splitter::local_request(splitter::read_choice(&conn).as_deref())
+    };
+    let (stored_filename, result) = copy_and_extract(&dir, source_path, segmenter.as_deref()).await?;
 
     let conn = db.0.lock().unwrap();
-    insert_entry(&conn, &stored_filename, &title, page_count, &text, &blocks)
+    insert_entry(&conn, &stored_filename, &title, &result)
 }
 
 /// Copies `source_path` into `library_dir` and extracts its content via the
@@ -130,14 +140,15 @@ async fn import_path(app: &AppHandle, db: &State<'_, AppDb>, source_path: &Path)
 async fn copy_and_extract(
     library_dir: &Path,
     source_path: &Path,
-) -> Result<(String, Option<i64>, String, serde_json::Value), String> {
+    segmenter: Option<&str>,
+) -> Result<(String, sidecar::ExtractResult), String> {
     std::fs::create_dir_all(library_dir).map_err(|e| e.to_string())?;
     let stored_filename = format!("{}.pdf", uuid::Uuid::new_v4());
     let stored_path = library_dir.join(&stored_filename);
     std::fs::copy(source_path, &stored_path).map_err(|e| e.to_string())?;
 
-    match sidecar::extract_content(&stored_path).await {
-        Ok(result) => Ok((stored_filename, Some(result.page_count), result.text, result.blocks)),
+    match sidecar::extract_content(&stored_path, segmenter).await {
+        Ok(result) => Ok((stored_filename, result)),
         Err(err) => {
             let _ = std::fs::remove_file(&stored_path);
             Err(err)
@@ -149,18 +160,18 @@ fn insert_entry(
     conn: &Connection,
     filename: &str,
     title: &str,
-    page_count: Option<i64>,
-    extracted_text: &str,
-    content_blocks: &serde_json::Value,
+    result: &sidecar::ExtractResult,
 ) -> Result<LibraryEntry, String> {
     conn.execute(
-        "INSERT INTO library (filename, title, page_count, extracted_text, content_blocks) VALUES (?1, ?2, ?3, ?4, ?5)",
+        "INSERT INTO library (filename, title, page_count, extracted_text, content_blocks, segmenter) \
+         VALUES (?1, ?2, ?3, ?4, ?5, ?6)",
         rusqlite::params![
             filename,
             title,
-            page_count,
-            extracted_text,
-            content_blocks.to_string()
+            result.page_count,
+            result.text,
+            result.blocks.to_string(),
+            result.segmenter
         ],
     )
     .map_err(|e| e.to_string())?;
@@ -184,11 +195,12 @@ pub fn list_library(db: State<'_, AppDb>) -> Result<Vec<LibraryEntry>, String> {
     rows.collect::<Result<Vec<_>, _>>().map_err(|e| e.to_string())
 }
 
-type DocumentRow = (String, String, Option<i64>, String, Option<String>, String);
+type DocumentRow = (String, String, Option<i64>, String, Option<String>, String, Option<String>);
 
 fn fetch_document_row(conn: &Connection, id: i64) -> Result<DocumentRow, String> {
     conn.query_row(
-        "SELECT title, character_set, page_count, extracted_text, content_blocks, filename FROM library WHERE id = ?1",
+        "SELECT title, character_set, page_count, extracted_text, content_blocks, filename, segmenter \
+         FROM library WHERE id = ?1",
         [id],
         |row| {
             Ok((
@@ -198,22 +210,17 @@ fn fetch_document_row(conn: &Connection, id: i64) -> Result<DocumentRow, String>
                 row.get(3)?,
                 row.get(4)?,
                 row.get(5)?,
+                row.get(6)?,
             ))
         },
     )
     .map_err(|e| e.to_string())
 }
 
-fn persist_backfill(
-    conn: &Connection,
-    id: i64,
-    text: &str,
-    blocks: &serde_json::Value,
-    page_count: i64,
-) -> Result<(), String> {
+fn persist_backfill(conn: &Connection, id: i64, result: &sidecar::ExtractResult) -> Result<(), String> {
     conn.execute(
-        "UPDATE library SET extracted_text = ?1, content_blocks = ?2, page_count = ?3 WHERE id = ?4",
-        rusqlite::params![text, blocks.to_string(), page_count, id],
+        "UPDATE library SET extracted_text = ?1, content_blocks = ?2, page_count = ?3, segmenter = ?4 WHERE id = ?5",
+        rusqlite::params![result.text, result.blocks.to_string(), result.page_count, result.segmenter, id],
     )
     .map_err(|e| e.to_string())?;
     Ok(())
@@ -227,23 +234,34 @@ pub async fn get_document(
     cedict_db: State<'_, CedictDb>,
     specialist_db: State<'_, SpecialistDb>,
 ) -> Result<DocumentText, String> {
-    let (title, character_set, page_count, extracted_text, blocks_text, filename) = {
+    let (title, character_set, page_count, extracted_text, blocks_text, filename, stored_segmenter, choice) = {
         let conn = db.0.lock().unwrap();
-        fetch_document_row(&conn, id)?
+        let row = fetch_document_row(&conn, id)?;
+        let choice = splitter::read_choice(&conn);
+        (row.0, row.1, row.2, row.3, row.4, row.5, row.6, choice)
     };
 
-    let doc = if let Some(blocks_str) = blocks_text {
-        let content_blocks = serde_json::from_str(&blocks_str).unwrap_or(serde_json::Value::Null);
-        DocumentText { title, character_set, page_count, extracted_text, content_blocks }
+    // Re-split when the user has picked another local splitter since this
+    // was stored (or it predates the choice). Skipped if the sidecar can't
+    // say what's installed — the stored split is still usable.
+    let wanted = match sidecar::segmenters().await {
+        Ok((installed, default)) => Some(splitter::resolve_local(choice.as_deref(), &installed, &default)),
+        Err(_) => None,
+    };
+    let stale = blocks_text.is_none() || wanted.as_ref().is_some_and(|w| stored_segmenter.as_ref() != Some(w));
+
+    let mut doc = if !stale {
+        let content_blocks = serde_json::from_str(blocks_text.as_deref().unwrap_or("null")).unwrap_or(serde_json::Value::Null);
+        DocumentText { title, character_set, page_count, extracted_text, content_blocks, ai_split_pending: 0 }
     } else {
-        // Imported before content_blocks existed (Phase 1) — backfill once by
-        // re-extracting from the still-stored PDF, then persist so this doesn't
-        // repeat on every open.
+        // Imported before content_blocks existed (Phase 1), or split with
+        // another splitter — re-extract from the still-stored PDF, then
+        // persist so this doesn't repeat on every open.
         let path = library_dir(&app).join(&filename);
-        let result = sidecar::extract_content(&path).await?;
+        let result = sidecar::extract_content(&path, wanted.as_deref()).await?;
         {
             let conn = db.0.lock().unwrap();
-            persist_backfill(&conn, id, &result.text, &result.blocks, result.page_count)?;
+            persist_backfill(&conn, id, &result)?;
         }
         DocumentText {
             title,
@@ -251,8 +269,24 @@ pub async fn get_document(
             page_count: Some(result.page_count),
             extracted_text: result.text,
             content_blocks: result.blocks,
+            ai_split_pending: 0,
         }
     };
+
+    // The AI splitter: use what's been split already, and start a background
+    // job for the rest (needs AI turned on and a key; otherwise the local
+    // split stands).
+    if choice.as_deref() == Some("llm") {
+        let conn = db.0.lock().unwrap();
+        let model_key = ai::current_model_key(&conn);
+        let missing = splitter::apply_cached(&conn, &mut doc.content_blocks, &model_key);
+        if !missing.is_empty() {
+            if let Ok(cfg) = ai::ai_config(&conn) {
+                doc.ai_split_pending = missing.len();
+                splitter::spawn_ai_split(app.clone(), id, missing, cfg);
+            }
+        }
+    }
 
     // First open (also covers documents imported before glossaries existed):
     // pull out the English the author gave for terms. Best-effort — a failure
@@ -320,7 +354,7 @@ pub async fn get_thumbnail(id: i64, app: AppHandle, db: State<'_, AppDb>) -> Res
     if let Ok(cached) = std::fs::read_to_string(&cache) {
         return Ok(cached);
     }
-    let page = sidecar::render_page(&library_dir(&app).join(&filename), 0, 60).await?;
+    let page = sidecar::render_page(&library_dir(&app).join(&filename), 0, 60, None, None).await?;
     let image = page
         .get("image_data")
         .and_then(|v| v.as_str())
@@ -340,15 +374,24 @@ pub async fn get_page_image(
     app: AppHandle,
     db: State<'_, AppDb>,
 ) -> Result<serde_json::Value, String> {
-    let filename = {
+    let (filename, segmenter, overrides) = {
         let conn = db.0.lock().unwrap();
-        conn.query_row("SELECT filename FROM library WHERE id = ?1", [id], |row| {
-            row.get::<_, String>(0)
-        })
-        .map_err(|e| e.to_string())?
+        let (filename, blocks): (String, Option<String>) = conn
+            .query_row("SELECT filename, content_blocks FROM library WHERE id = ?1", [id], |row| {
+                Ok((row.get(0)?, row.get(1)?))
+            })
+            .map_err(|e| e.to_string())?;
+        let choice = splitter::read_choice(&conn);
+        // AI splits for this page's paragraphs, keyed by their text, so the
+        // clickable words match the Reflow view.
+        let overrides = (choice.as_deref() == Some("llm")).then(|| {
+            let blocks = blocks.and_then(|b| serde_json::from_str(&b).ok()).unwrap_or(serde_json::Value::Null);
+            splitter::page_overrides(&conn, &blocks, page_number.max(0) as usize, &ai::current_model_key(&conn))
+        });
+        (filename, splitter::local_request(choice.as_deref()), overrides)
     };
     let path = library_dir(&app).join(filename);
-    sidecar::render_page(&path, page_number, 150).await
+    sidecar::render_page(&path, page_number, 150, segmenter.as_deref(), overrides).await
 }
 
 #[cfg(test)]
@@ -369,14 +412,15 @@ mod tests {
         let conn = Connection::open_in_memory().unwrap();
         conn.execute_batch(include_str!("../migrations/schema.sql")).unwrap();
 
-        let (filename, page_count, text, blocks) = copy_and_extract(&tmp.join("library"), &pdf_path)
+        let (filename, result) = copy_and_extract(&tmp.join("library"), &pdf_path, Some("pkuseg"))
             .await
             .expect("import should succeed against a text-layer PDF");
-        let entry = insert_entry(&conn, &filename, "Test Doc", page_count, &text, &blocks).unwrap();
+        let entry = insert_entry(&conn, &filename, "Test Doc", &result).unwrap();
 
         assert_eq!(entry.title, "Test Doc");
         assert_eq!(entry.page_count, Some(1));
-        assert!(blocks.is_array());
+        assert!(result.blocks.is_array());
+        assert_eq!(result.segmenter, "pkuseg");
 
         let fetched = conn
             .query_row(
@@ -401,21 +445,23 @@ mod tests {
         conn.execute_batch(include_str!("../migrations/schema.sql")).unwrap();
 
         let library_dir = tmp.join("library");
-        let (filename, page_count, text, _blocks) = copy_and_extract(&library_dir, &pdf_path).await.unwrap();
+        let (filename, result) = copy_and_extract(&library_dir, &pdf_path, None).await.unwrap();
+        let entry = insert_entry(&conn, &filename, "Legacy Doc", &result).unwrap();
         // Simulate a Phase-1-era row: text present, content_blocks never populated.
-        let entry = insert_entry(&conn, &filename, "Legacy Doc", page_count, &text, &serde_json::Value::Null).unwrap();
-        conn.execute("UPDATE library SET content_blocks = NULL WHERE id = ?1", [entry.id])
+        conn.execute("UPDATE library SET content_blocks = NULL, segmenter = NULL WHERE id = ?1", [entry.id])
             .unwrap();
 
-        let (title, character_set, _page_count, extracted_text, blocks_text, filename) =
+        let (title, character_set, _page_count, extracted_text, blocks_text, filename, segmenter) =
             fetch_document_row(&conn, entry.id).unwrap();
         assert!(blocks_text.is_none(), "row should start with no content_blocks");
+        assert!(segmenter.is_none());
 
         let path = library_dir.join(&filename);
-        let result = sidecar::extract_content(&path).await.unwrap();
-        persist_backfill(&conn, entry.id, &result.text, &result.blocks, result.page_count).unwrap();
+        let result = sidecar::extract_content(&path, None).await.unwrap();
+        persist_backfill(&conn, entry.id, &result).unwrap();
 
-        let (_, _, _, _, blocks_after, _) = fetch_document_row(&conn, entry.id).unwrap();
+        let (_, _, _, _, blocks_after, _, segmenter_after) = fetch_document_row(&conn, entry.id).unwrap();
+        assert_eq!(segmenter_after, Some(result.segmenter.clone()));
         assert!(blocks_after.is_some(), "backfill should have populated content_blocks");
         assert!(serde_json::from_str::<serde_json::Value>(&blocks_after.unwrap()).unwrap().is_array());
         assert_eq!(title, "Legacy Doc");
@@ -434,7 +480,13 @@ mod tests {
 
         let conn = Connection::open_in_memory().unwrap();
         conn.execute_batch(include_str!("../migrations/schema.sql")).unwrap();
-        let entry = insert_entry(&conn, "stored.pdf", "To Delete", Some(1), "text", &serde_json::json!([])).unwrap();
+        let result = sidecar::ExtractResult {
+            page_count: 1,
+            text: "text".into(),
+            blocks: serde_json::json!([]),
+            segmenter: "pkuseg".into(),
+        };
+        let entry = insert_entry(&conn, "stored.pdf", "To Delete", &result).unwrap();
 
         let filename = delete_row_and_get_filename(&conn, entry.id).unwrap();
         std::fs::remove_file(tmp.join(&filename)).unwrap();

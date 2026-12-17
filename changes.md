@@ -365,3 +365,153 @@ Interjections, onomatopoeia, morphemes and punctuation stay uncoloured.
 ### Effect
 - **Original Pages:** shows the new categories once the sidecar restarts (restart `npm run tauri dev`).
 - **Reflow:** documents imported earlier show only noun, verb and adjective colours until re-imported.
+
+## 13. Neural word splitter (ONNX) and hard test cases — 2026-12-17 (uncommitted)
+
+**Goal:** split words and tag parts of speech from context, using a small transformer that runs on the Mac without PyTorch, and measure it against the old splitter on cases written to be hard.
+
+### Results
+
+| | pkuseg (old) | LTP-base, ONNX int8 (new) |
+|---|---|---|
+| Hard cases (`sidecar/tests/hard_cases.py`) | 85 / 106 | **98 / 106** |
+| UD Chinese GSDSimp test set, word F1 | 81.5 | **84.1** |
+| UD Chinese GSDSimp test set, part-of-speech accuracy on correct words | 74.3 | **76.0** |
+| Time to split a 35k-character paper | 0.2 s | 4.8 s |
+| Added to the app | — | about 150 MB (model 103 MB, runtime about 48 MB) |
+
+- **UD test set:** 500 sentences from a published treebank nobody here wrote, used as the held-out check so the model wasn't picked on my own cases. Its word standard differs from PKU's, which holds every splitter's absolute numbers down.
+- **Models compared:**
+
+  | Model | UD word F1 | Hard cases | Size (int8) |
+  |---|---|---|---|
+  | LTP-tiny | 83.0 | 95 | — |
+  | LTP-small | 83.4 | 96 | 13 MB |
+  | LTP-base | 84.2 | 97 | 103 MB |
+
+  Base was chosen because correctness came first. Small is a re-export away (see below).
+- **ONNX export:** reproduces PyTorch exactly. int8 compression costs at most 0.07 F1 points.
+- **Where the new splitter still fails:** 美国会 (read as 美 / 国会), 从马上 ("off the horse", read as 马上 "at once"), 不在家 (在家 kept as one word), 双侧, 自噬, 新冠病毒, 带货, 学而时习之.
+- **Where pkuseg failed but the new one doesn't:** 从小学钢琴, 将来上海, 使用户, 和尚未, 人才能, 把手伸, 门把手, 得 meaning "must", 三本书, 一起 as a measure word, 结直肠癌, 幽门螺杆菌, 粒線體, and others.
+- **Robustness:** every page of the 3 library PDFs extracted and rendered, plus 128 earlier adversarial lines. Zero partition errors, zero fallbacks.
+
+### Licence (decide before distributing a build)
+- LTP's models are free for research by universities and individuals; commercial use, or use by other organisations, needs a paid licence from HIT-SCIR (car@ir.hit.edu.cn).
+- HanLP's Chinese models are research and teaching only, and CKIP's are GPL-3.0.
+- So the model is never downloaded automatically and is not in git.
+
+### Changes
+- **`sidecar/neural_segmenter.py`** (new): runs the exported model with ONNX Runtime.
+  - **Input handling:**
+    - Text is cut into pieces that fit the model's 512-token window: at sentence ends first, then at clause punctuation, then at a fixed length as a last resort.
+    - Traditional characters are converted to simplified for the model's input only, character by character, using a table built from CC-CEDICT. The output always uses the original characters.
+  - **Words and tags:**
+    - Each word takes the part of speech predicted at its first character.
+    - Whitespace never ends up inside a word.
+- **`sidecar/segmentation.py`:**
+  - **Backend choice:** the neural backend is used automatically when `sidecar/neural_model/` exists. `MIDGET_MANDARIN_SEGMENTER=pkuseg` forces the old splitter, and pkuseg is the fallback if the model is missing, fails, or its output doesn't rebuild the input.
+  - **Context:** the model sees the whole text, Latin words and numbers included. Its words are then cut at Latin runs so those stay single uncoloured tokens, as before.
+  - **Fragment re-joining (entries 10–11):** not applied to the model's output, because it would override its contextual choices.
+  - **LTP's "i" (set phrase) tag:** never chosen. LTP's training data gives it to fixed terms too (恶性肿瘤/i), and it isn't a part of speech, so each word takes its most likely real tag instead. Idiom underlining still comes from the idiom list.
+- **`sidecar/pdf_extract.py`:**
+  - The word boxes for Original Pages now split each whole text block at once, as Reflow does, instead of each PDF line separately.
+  - Words keep their sentence context across line breaks, and the two views agree.
+  - A word that wraps onto the next line still gets one box per line.
+- **`sidecar/tests/hard_cases.py`** (new):
+  - 106 cases in 10 groups: overlapping ambiguity, context-dependent part of speech, medical/technical terms, names and new words, idioms, mixed scripts (full-width forms, emoji, characters outside the Basic Multilingual Plane), traditional characters, classical/formal Chinese, reduplication, and a paragraph longer than the model window.
+  - Checks are lenient about word size and strict about wrong boundaries.
+  - **Two cases amended after the first run** (both are word-size questions, and the change applies to both splitters equally):
+    - 学而时习之 as a single token is accepted (it's a quotation in the idiom list).
+    - 阿尔伯特·爱因斯坦 as one word is accepted (the PKU standard for transliterated full names).
+- **`sidecar/tests/run_hard_cases.py`** (new): scores one or both backends; `-v` lists every failure.
+- **`sidecar/tests/ud_benchmark.py`** (new): scores a backend on a Universal Dependencies .conllu file.
+- **`scripts/export_neural_model.py`** (new):
+  - Exports an LTP checkpoint's encoder and its word-splitting and part-of-speech heads to ONNX, optionally compressed to int8.
+  - Needs a throwaway PyTorch environment, described in the script.
+  - The installed model is `LTP/base --int8`.
+- **`scripts/build-sidecar.sh`:**
+  - Bundles `sidecar/neural_model/` only if it exists, with a licence reminder.
+  - Adds hidden imports for the neural modules.
+  - Drops onnxruntime's unused 35 MB C library.
+- **`sidecar/requirements.txt`:** adds `onnxruntime==1.32.0` and `tokenizers==0.23.3`. tokenizers 1.0.0 is an unreleased rework with a different API.
+- **`.gitignore`:** ignores `sidecar/neural_model`.
+
+### Effect
+- **Restart needed:** restart `npm run tauri dev` so the sidecar loads the model.
+- **Original Pages:** uses it straight away.
+- **Reflow:** documents imported earlier keep their old split until re-imported.
+
+## 14. Word splitter setting: pkuseg, LTP base, LTP small or your AI model — 2026-12-17 (uncommitted)
+
+**Goal:** let the user choose how text is split into words, with a short explanation of what the splitter does for them.
+
+### What the user sees
+- **Settings → Word splitter**, a new section between Reading and AI:
+  - **Explanation:** a short paragraph saying that Chinese has no spaces, so the splitter decides where words start and end, which drives the colours and what a click looks up (从小 vs 小学 in 他从小学钢琴).
+  - **Four options**, each with a description and its trade-offs (online or offline, size, speed): **LTP base** (most accurate offline), **LTP small**, **pkuseg** and **Your AI model** (labelled with the provider and model).
+  - **LTP options** are disabled and marked "Not installed" when their model files are missing, and carry a note on LTP's research licence.
+  - **The AI option** is disabled until AI features are on and a key is saved (it says which step is missing), and warns that document text is sent to the provider. The section updates as soon as AI settings change.
+- **Switching splitters:**
+  - A document is re-split with the new choice the next time it's opened. No re-import is needed.
+  - An open document updates straight away: the text re-renders in Reflow, and the clickable words reload in Original Pages, keeping the page image and scroll position.
+- **AI splitting:**
+  - A document is split with the best local splitter first, then refined by the AI model in the background.
+  - The reader header shows "AI splitting n/N"; colours and clickable words update when it finishes.
+  - If the provider fails (no network, bad key), an "AI splitting stopped" pill gives the error on hover. Paragraphs already done are kept.
+
+### Changes
+- **`src-tauri/src/splitter.rs`** (new):
+  - **Commands:** `get_splitter_options` (choice, installed local splitters, AI readiness) and `set_splitter` (emits `splitter-changed`).
+  - **AI split cache** (`ai_splits`, keyed by paragraph text and `provider:model`, so each paragraph is sent once per model):
+    - `apply_cached` puts cached splits into a document and lists the paragraphs still missing.
+    - `page_overrides` gives the same splits to the page view.
+  - **Background job** (`spawn_ai_split`):
+    - Paragraphs are cut into sentence-sized pieces (≤300 characters) and sent in batches of up to 1,200 characters, 3 requests at a time.
+    - A piece whose words don't rebuild it is retried once on its own.
+    - Each finished paragraph is checked by the sidecar and cached.
+    - Emits `ai-split-progress` and `ai-split-finished`. One job per document at a time.
+  - Tests: choice storage and resolution, cache application, piece cutting.
+- **`src-tauri/src/ai.rs`:**
+  - `Provider::chat` takes `max_tokens`: chat stays at 1024; splitting scales with the text.
+  - OpenAI requests now send `max_completion_tokens`.
+  - **New AI helpers:** `AiConfig`, `ai_config`, `ai_status`, `current_model_key`, and `split_pieces`. `split_pieces` uses a fixed prompt asking for PKU-style tags as JSON and checks each piece's words against its text.
+  - Test for reply parsing, including code fences, a dropped character, and a non-JSON reply.
+- **`src-tauri/src/library.rs`:**
+  - **Import:** uses the chosen local splitter and records which splitter ran (`library.segmenter`).
+  - **`get_document`:**
+    - Re-splits when the stored splitter differs from the one now chosen.
+    - With the AI option, applies cached AI splits, starts the job for the rest, and returns `ai_split_pending`.
+  - **`get_page_image`:** passes the splitter and, with the AI option, that page's cached splits.
+- **`src-tauri/src/sidecar.rs`:**
+  - `extract_content` and `render_page` take a splitter (and `render_page` takes overrides).
+  - New `segmenters()` and `finalize()`.
+- **Database:**
+  - `library.segmenter` column, added by migration for existing databases.
+  - New `ai_splits` table.
+- **`sidecar/segmentation.py`:**
+  - Splitters are named and chosen per request (`tag_tokens(text, backend)`). LTP models load from `neural_models/<name>`.
+  - **Fallbacks:** an unknown or missing splitter becomes the best installed one, and a failing neural model falls through to the other model, then pkuseg.
+  - New `available_backends`, `resolve_backend`, and `finalize`. `finalize` checks AI words against the text, re-inserts whitespace, keeps Latin runs whole, maps tags to colours and marks idioms.
+- **`sidecar/main.py`:**
+  - `/extract` and `/page` accept `segmenter`; `/page` also accepts `overrides`.
+  - New `GET /segmenters` and `POST /finalize` (422 when the words don't rebuild the text).
+- **`sidecar/pdf_extract.py`:**
+  - Reports which splitter ran.
+  - The word boxes use a block's override tokens when given (ignored if they don't rebuild the block).
+- **Models:** moved to `sidecar/neural_models/ltp-base/` and `sidecar/neural_models/ltp-small/` (both int8). `.gitignore`, `scripts/build-sidecar.sh` and `scripts/export_neural_model.py` updated for the new layout.
+- **`sidecar/tests/run_hard_cases.py`, `ud_benchmark.py`:** take splitter names (`pkuseg`, `ltp-base`, `ltp-small`) and default to every one installed. Current scores: pkuseg 85, LTP small 98, LTP base 98 of 106.
+- **Front end:**
+  - `src/SplitterSettings.tsx` (new) and `src/Settings.tsx` (new section).
+  - `src/AiSettings.tsx` announces changes (`ai-settings-changed`).
+  - **`src/Reader.tsx`:**
+    - New `splitVersion` re-fetches the document and page words after a splitter change or a finished AI split.
+    - AI progress and error pills in the header.
+
+### Checks
+- **Rust tests:** 30 pass.
+- **Front end:** the type check and production build pass.
+- **Sidecar, live:**
+  - Each splitter can be picked by name, and an unknown one falls back to LTP base.
+  - Overrides replace a block's word boxes.
+  - `/finalize` rejects a split with missing characters.
+- **Not yet run against a real AI provider**, since that spends the user's credits. Reply parsing and checking are covered by tests.

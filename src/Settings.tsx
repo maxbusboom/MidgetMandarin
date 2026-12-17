@@ -2,6 +2,7 @@ import { useEffect, useState, type ReactNode } from "react";
 import { getVersion } from "@tauri-apps/api/app";
 import { Check, Monitor, Moon, Sun } from "lucide-react";
 import { AiSettingsSection } from "./AiSettings";
+import { SplitterSettingsSection } from "./SplitterSettings";
 import { fontFamilyFor, ReadingControls, useReadingSettings } from "./ReadingSettings";
 import { isDark, POS_CATEGORIES, THEMES, useAppearanceContext, type Theme } from "./theme";
 import { Card, PageHeader, Segmented, Toggle } from "./ui";
@@ -186,6 +187,10 @@ export function Settings() {
             ))}
           </div>
           <ReadingControls settings={settings} onChange={updateReading} />
+        </Section>
+
+        <Section id="splitter" title="Word splitter" description="How the text is divided into words for colouring and lookup.">
+          <SplitterSettingsSection />
         </Section>
 
         <Section id="ai" title="AI" description="Optional help from a language model, using your own API key.">

@@ -13,6 +13,12 @@ const DEFAULT_MODELS: Record<string, string> = {
   openai: "gpt-4o-mini",
 };
 
+/** Tells the Word splitter section (SplitterSettings.tsx) to re-check
+ * whether the AI option is usable. */
+function announceChange() {
+  window.dispatchEvent(new Event("ai-settings-changed"));
+}
+
 export function AiSettingsSection() {
   const [settings, setSettings] = useState<AiSettings>({
     enabled: false,
@@ -39,7 +45,9 @@ export function AiSettingsSection() {
   function update(partial: Partial<AiSettings>) {
     const next = { ...settings, ...partial };
     setSettings(next);
-    invoke("set_ai_settings", { settings: next }).catch((e) => setError(String(e)));
+    invoke("set_ai_settings", { settings: next })
+      .then(announceChange)
+      .catch((e) => setError(String(e)));
   }
 
   async function handleSaveKey() {
@@ -50,6 +58,7 @@ export function AiSettingsSection() {
     setError("");
     try {
       await invoke("save_api_key", { provider: settings.provider, key: apiKey.trim() });
+      announceChange();
       setApiKey("");
       setHasKey(true);
       setStatus("API key saved.");
@@ -62,6 +71,7 @@ export function AiSettingsSection() {
     setError("");
     try {
       await invoke("delete_api_key", { provider: settings.provider });
+      announceChange();
       setHasKey(false);
       setStatus("API key removed.");
     } catch (e) {

@@ -1,7 +1,10 @@
 """Word segmentation + coarse POS bucketing for highlighting and click targets.
 
-pkuseg (spacy-pkuseg, `spacy_ontonotes` model + its POS tagger) is the
-primary segmenter: it is noticeably more accurate than jieba on ordinary
+When an exported LTP model is installed (neural_segmenter.py, see the
+"Splitters" section) it is the default segmenter: a small transformer
+that reads the whole sentence, so it resolves ambiguities like 从小学 vs
+从小 / 学 from context. Otherwise pkuseg (spacy-pkuseg, `spacy_ontonotes`
+model + its POS tagger) is: it is noticeably more accurate than jieba on ordinary
 prose (e.g. jieba glues 今天天气 / 后在 into single "words"). jieba stays as a
 fallback, used when the pkuseg models aren't present and for any text pkuseg's
 output can't be realigned to.
@@ -110,9 +113,14 @@ def _pkuseg():
 
 
 def warm_up() -> None:
-    """Load pkuseg (a few seconds) in the background so the first PDF import
-    doesn't pay for it."""
-    threading.Thread(target=_pkuseg, daemon=True).start()
+    """Load the default splitter (a few seconds) in the background so the
+    first PDF import doesn't pay for it."""
+    def load():
+        backend = resolve_backend(None)
+        if backend == "pkuseg" or _neural_segmenter(backend) is None:
+            _pkuseg()
+
+    threading.Thread(target=load, daemon=True).start()
 
 
 def _has_cjk(word: str) -> bool:
@@ -183,12 +191,16 @@ _JOIN_BLOCKED_WORDS = set("的地得了着过之所吗呢吧啊么")
 _cedict_words: set[str] | None = None
 
 
+def _cedict_path() -> str:
+    return os.environ.get("MIDGET_MANDARIN_CEDICT") or str(
+        Path(__file__).resolve().parent.parent / "data" / "cedict" / "cedict.sqlite"
+    )
+
+
 def _dictionary_words() -> set[str]:
     global _cedict_words
     if _cedict_words is None:
-        path = os.environ.get("MIDGET_MANDARIN_CEDICT") or str(
-            Path(__file__).resolve().parent.parent / "data" / "cedict" / "cedict.sqlite"
-        )
+        path = _cedict_path()
         words: set[str] = set()
         try:
             con = sqlite3.connect(f"file:{path}?mode=ro", uri=True)
@@ -294,7 +306,160 @@ def _segment_chinese(text: str) -> list[list[str]]:
     return _to_tokens(_jieba_pairs(text))
 
 
-def _segment(text: str) -> list[list[str]]:
+# ---------------------------------------------------------------------------
+# Splitters
+#
+# "pkuseg"     the statistical splitter above (always available).
+# "ltp-base",  ONNX exports of LTP (neural_segmenter.py), installed in
+# "ltp-small"  neural_models/<name> by scripts/export_neural_model.py.
+#
+# The app passes the user's choice with each request (Settings → Word
+# splitter); a missing or failing model falls back to the best one
+# installed, and pkuseg is the last resort. MIDGET_MANDARIN_SEGMENTER sets
+# the default for callers that don't pass one (tests, glossary).
+#
+# A neural model sees the whole text (Latin words and numbers included, for
+# context); its words are then clipped at the edges of Latin runs so those
+# stay single uncoloured tokens exactly as with pkuseg. Its output is used as
+# is — the fragment re-joining above was written for pkuseg's mistakes and
+# would override the model's contextual decisions (门把|手 vs 门|把手).
+#
+# A third kind, the user's AI model, runs in the Rust core (it holds the API
+# key); its words come back through finalize() for the same checks, tagging
+# and idiom marking.
+
+NEURAL_MODELS = ("ltp-base", "ltp-small")  # best first
+_DEFAULT_BACKEND = os.environ.get("MIDGET_MANDARIN_SEGMENTER", "auto")
+
+# LTP tags follow the same first-letter families as PKU's (n* nouns incl.
+# nd/nl/nt/nh/ns/ni/nz, b/z adjectives, q measure, wp/ws uncoloured), so
+# _CATEGORY maps them. LTP's "i" (set phrase) is never chosen: its training
+# data gives it to fixed terms as well as idioms (恶性肿瘤/i), and it says
+# nothing about part of speech, so each word takes the model's most likely
+# real tag instead; idiom underlining comes from the idiom list, as with
+# pkuseg.
+_NEURAL_NEVER_TAGS = frozenset({"i"})
+
+_neural: dict[str, object] = {}
+_neural_failed: set[str] = set()
+_neural_lock = threading.Lock()
+_t2s: dict[str, str] | None = None
+
+
+def _neural_models_dir() -> Path:
+    override = os.environ.get("MIDGET_MANDARIN_NEURAL_MODELS")
+    if override:
+        return Path(override)
+    base = Path(getattr(sys, "_MEIPASS", Path(__file__).resolve().parent))
+    return base / "neural_models"
+
+
+def _neural_installed(name: str) -> bool:
+    return (_neural_models_dir() / name / "model.onnx").is_file()
+
+
+def _neural_segmenter(name: str):
+    if name in _neural or name in _neural_failed:
+        return _neural.get(name)
+    with _neural_lock:
+        if name in _neural or name in _neural_failed:
+            return _neural.get(name)
+        model_dir = _neural_models_dir() / name
+        if not (model_dir / "model.onnx").is_file():
+            log.info("neural model %s not installed in %s", name, model_dir)
+            _neural_failed.add(name)
+            return None
+        try:
+            global _t2s
+            from neural_segmenter import NeuralSegmenter, traditional_to_simplified
+
+            if _t2s is None:
+                _t2s = traditional_to_simplified(_cedict_path())
+            _neural[name] = NeuralSegmenter(model_dir, t2s=_t2s, never_tags=_NEURAL_NEVER_TAGS)
+        except Exception:
+            log.exception("failed to load neural model %s", name)
+            _neural_failed.add(name)
+        return _neural.get(name)
+
+
+def available_backends() -> list[str]:
+    """Installed splitters, best first."""
+    return [n for n in NEURAL_MODELS if _neural_installed(n)] + ["pkuseg"]
+
+
+def resolve_backend(requested: str | None) -> str:
+    """The splitter that will actually run for `requested`: itself if
+    installed, else the best installed one ("auto" always means that)."""
+    requested = requested or _DEFAULT_BACKEND
+    installed = available_backends()
+    if requested in installed:
+        return requested
+    return installed[0]
+
+
+def neural_available(name: str = "ltp-base") -> bool:
+    return _neural_segmenter(name) is not None
+
+
+def _clip_latin(text: str, pairs) -> list[list[str]]:
+    """[word, tag] pairs partitioning text → tokens with colour categories,
+    with every Latin run (_LATIN_RE) a single uncoloured token."""
+    latin = [(m.start(), m.end()) for m in _LATIN_RE.finditer(text)]
+    tokens: list[list[str]] = []
+    run = 0  # index into latin
+    pos = 0
+    for word, flag in pairs:
+        start, end = pos, pos + len(word)
+        pos = end
+        cursor = start
+        while cursor < end:
+            while run < len(latin) and latin[run][1] <= cursor:
+                run += 1
+            if run < len(latin) and latin[run][0] <= cursor:
+                # Inside a Latin run: emit the whole run once, at its start.
+                rs, re_ = latin[run]
+                if cursor == rs:
+                    tokens.append([text[rs:re_], "o"])
+                cursor = min(end, re_)
+                continue
+            stop = min(end, latin[run][0]) if run < len(latin) else end
+            piece = text[cursor:stop]
+            tokens.append([piece, "o" if flag == "w" else _bucket(piece, flag)])
+            cursor = stop
+    return tokens
+
+
+def _segment(text: str, backend: str | None = None) -> list[list[str]]:
+    backend = resolve_backend(backend)
+    if backend != "pkuseg" and text:
+        # Fall through the installed models, then pkuseg.
+        for name in [backend] + [n for n in NEURAL_MODELS if n != backend]:
+            seg = _neural_segmenter(name)
+            if seg is None:
+                continue
+            try:
+                tokens = _clip_latin(text, seg.cut(text))
+                if "".join(t for t, _ in tokens) == text:
+                    return tokens
+                log.warning("%s output didn't rebuild the input; trying the next splitter", name)
+            except Exception:
+                log.exception("%s failed on a span; trying the next splitter", name)
+    return _segment_pkuseg(text)
+
+
+def finalize(text: str, pairs: list[list[str]]) -> list[list[str]] | None:
+    """Checks words from outside the sidecar (the user's AI model) against
+    `text` and turns them into reader tokens: whitespace re-inserted, Latin
+    runs kept whole, PKU-style tags mapped to colour categories, idioms
+    marked. None if the words don't rebuild the text exactly."""
+    cleaned = [[w, f] for w, f in pairs if isinstance(w, str) and w and not w.isspace()]
+    aligned = _realign(text, cleaned)
+    if aligned is None:
+        return None
+    return mark_idioms(_clip_latin(text, aligned))
+
+
+def _segment_pkuseg(text: str) -> list[list[str]]:
     tokens: list[list[str]] = []
     pos = 0
     for m in _LATIN_RE.finditer(text):
@@ -307,9 +472,9 @@ def _segment(text: str) -> list[list[str]]:
     return tokens
 
 
-def words(text: str) -> list[str]:
+def words(text: str, backend: str | None = None) -> list[str]:
     """Plain segmented words, without idiom merging."""
-    return [w for w, _ in _segment(text)]
+    return [w for w, _ in _segment(text, backend)]
 
 
 # ---------------------------------------------------------------------------
@@ -387,8 +552,8 @@ def mark_idioms(tokens: list[list[str]]) -> list[list[str]]:
     return out
 
 
-def tag_tokens(text: str) -> list[list[str]]:
-    return mark_idioms(_segment(text))
+def tag_tokens(text: str, backend: str | None = None) -> list[list[str]]:
+    return mark_idioms(_segment(text, backend))
 
 
 jieba.setLogLevel(logging.WARNING)

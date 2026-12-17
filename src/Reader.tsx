@@ -1,6 +1,6 @@
 import { useEffect, useRef, useState } from "react";
 import { invoke } from "@tauri-apps/api/core";
-import { emit } from "@tauri-apps/api/event";
+import { emit, listen } from "@tauri-apps/api/event";
 import { WebviewWindow } from "@tauri-apps/api/webviewWindow";
 import { WordPopup } from "./WordPopup";
 import { ChatPanel } from "./ChatPanel";
@@ -12,6 +12,7 @@ import {
   ChevronUp,
   ExternalLink,
   FileText,
+  Loader2,
   Highlighter,
   MessageSquare,
   Palette,
@@ -94,6 +95,7 @@ interface DocumentText {
   page_count: number | null;
   extracted_text: string;
   content_blocks: ContentItem[][] | null;
+  ai_split_pending: number;
 }
 
 interface WordBox {
@@ -208,15 +210,20 @@ function PageSlot({
   pageNumber,
   containerWidth,
   zoom,
+  splitVersion,
   onWordClick,
 }: {
   id: number;
   pageNumber: number;
   containerWidth: number;
   zoom: number;
+  splitVersion: number;
   onWordClick: WordClick;
 }) {
   const [page, setPage] = useState<PageImage | null>(null);
+  // The split the loaded words came from; a new one (splitter changed, AI
+  // split finished) re-fetches them while the old page stays on screen.
+  const [loadedVersion, setLoadedVersion] = useState(-1);
   const [shouldLoad, setShouldLoad] = useState(false);
   const [error, setError] = useState("");
   const [scale, setScale] = useState(1);
@@ -243,11 +250,12 @@ function PageSlot({
   }, []);
 
   useEffect(() => {
-    if (!shouldLoad || page) return;
+    if (!shouldLoad || loadedVersion === splitVersion) return;
+    setLoadedVersion(splitVersion);
     invoke<PageImage>("get_page_image", { id, pageNumber })
       .then(setPage)
       .catch((e) => setError(String(e)));
-  }, [shouldLoad, page, id, pageNumber]);
+  }, [shouldLoad, loadedVersion, splitVersion, id, pageNumber]);
 
   function updateScale() {
     if (imgRef.current) {
@@ -304,10 +312,12 @@ function PageSlot({
 function OriginalPages({
   id,
   pageCount,
+  splitVersion,
   onWordClick,
 }: {
   id: number;
   pageCount: number;
+  splitVersion: number;
   onWordClick: WordClick;
 }) {
   const [visiblePage, setVisiblePage] = useState(0);
@@ -381,6 +391,7 @@ function OriginalPages({
               pageNumber={pageNumber}
               containerWidth={containerWidth}
               zoom={zoom}
+              splitVersion={splitVersion}
               onWordClick={onWordClick}
             />
           </div>
@@ -431,13 +442,41 @@ export function Reader({ id, onBack }: { id: number; onBack: () => void }) {
   const { settings, update: updateSettings } = useReadingSettings();
   const { appearance, update: updateAppearance } = useAppearanceContext();
 
+  // Bumped when the word split changes under an open document: the user
+  // picked another splitter, or the AI splitter finished. Re-fetching the
+  // document re-splits it (library.rs get_document).
+  const [splitVersion, setSplitVersion] = useState(0);
+  const [aiSplit, setAiSplit] = useState<{ done: number; total: number } | null>(null);
+  const [aiSplitError, setAiSplitError] = useState("");
+
   useEffect(() => {
     invoke<DocumentText>("get_document", { id })
       .then((d) => {
         setDoc(d);
-        setCharSet(d.character_set);
+        if (splitVersion === 0) setCharSet(d.character_set);
+        setAiSplit(d.ai_split_pending > 0 ? { done: 0, total: d.ai_split_pending } : null);
       })
       .catch((e) => setError(String(e)));
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [id, splitVersion]);
+
+  useEffect(() => {
+    const unlisteners = [
+      listen("splitter-changed", () => {
+        setAiSplitError("");
+        setSplitVersion((v) => v + 1);
+      }),
+      listen<{ doc_id: number; done: number; total: number }>("ai-split-progress", (e) => {
+        if (e.payload.doc_id === id) setAiSplit({ done: e.payload.done, total: e.payload.total });
+      }),
+      listen<{ doc_id: number; failed: number; error: string | null }>("ai-split-finished", (e) => {
+        if (e.payload.doc_id !== id) return;
+        setAiSplit(null);
+        if (e.payload.error) setAiSplitError(e.payload.error);
+        setSplitVersion((v) => v + 1);
+      }),
+    ];
+    return () => unlisteners.forEach((u) => u.then((f) => f()));
   }, [id]);
 
   // If the dictionary has been detached into its own window (Phase 6),
@@ -491,6 +530,24 @@ export function Reader({ id, onBack }: { id: number; onBack: () => void }) {
         </div>
 
         <div className="flex shrink-0 items-center gap-2">
+          {aiSplit && (
+            <span
+              className="flex items-center gap-1.5 rounded-full bg-accent-soft px-2.5 py-1 text-xs font-medium text-accent-fg"
+              title="Your AI model is splitting this document into words. Colours and clickable words update when it's done."
+            >
+              <Loader2 size={12} className="animate-spin" />
+              AI splitting {aiSplit.done}/{aiSplit.total}
+            </span>
+          )}
+          {aiSplitError && (
+            <button
+              onClick={() => setAiSplitError("")}
+              className="max-w-56 truncate rounded-full bg-danger-soft px-2.5 py-1 text-xs font-medium text-danger"
+              title={`AI word splitting stopped: ${aiSplitError} (click to dismiss)`}
+            >
+              AI splitting stopped
+            </button>
+          )}
           {view === "reflow" && (
             <>
               <Segmented
@@ -568,7 +625,7 @@ export function Reader({ id, onBack }: { id: number; onBack: () => void }) {
         {doc && view === "pages" && (
           // Full width regardless of the Reflow-only text-width setting — the
           // zoom control is Original Pages' own way to scale to the screen.
-          <OriginalPages id={id} pageCount={doc.page_count ?? 1} onWordClick={handleWordClick} />
+          <OriginalPages id={id} pageCount={doc.page_count ?? 1} splitVersion={splitVersion} onWordClick={handleWordClick} />
         )}
       </div>
 

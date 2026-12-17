@@ -8,6 +8,7 @@ mod lookup;
 mod settings;
 mod sidecar;
 mod specialist;
+mod splitter;
 mod vocab;
 
 use std::sync::Mutex;
@@ -74,7 +75,9 @@ pub fn run() {
             ai::delete_api_key,
             ai::ai_chat,
             ai::ai_use_in_sentence,
-            ai::ai_explain_span
+            ai::ai_explain_span,
+            splitter::get_splitter_options,
+            splitter::set_splitter
         ])
         .on_window_event(|window, event| {
             // Phase 6 adds detachable chat/dictionary windows — only kill the

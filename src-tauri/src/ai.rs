@@ -122,17 +122,31 @@ fn get_api_key(provider: &str) -> Result<String, String> {
 
 #[async_trait::async_trait]
 trait Provider {
-    async fn chat(&self, api_key: &str, model: &str, system: &str, messages: &[ChatMessage]) -> Result<String, String>;
+    async fn chat(
+        &self,
+        api_key: &str,
+        model: &str,
+        system: &str,
+        messages: &[ChatMessage],
+        max_tokens: u32,
+    ) -> Result<String, String>;
 }
 
 struct AnthropicProvider;
 
 #[async_trait::async_trait]
 impl Provider for AnthropicProvider {
-    async fn chat(&self, api_key: &str, model: &str, system: &str, messages: &[ChatMessage]) -> Result<String, String> {
+    async fn chat(
+        &self,
+        api_key: &str,
+        model: &str,
+        system: &str,
+        messages: &[ChatMessage],
+        max_tokens: u32,
+    ) -> Result<String, String> {
         let body = serde_json::json!({
             "model": model,
-            "max_tokens": 1024,
+            "max_tokens": max_tokens,
             "system": system,
             "messages": messages.iter().map(|m| serde_json::json!({"role": m.role, "content": m.content})).collect::<Vec<_>>(),
         });
@@ -162,10 +176,21 @@ struct OpenAiProvider;
 
 #[async_trait::async_trait]
 impl Provider for OpenAiProvider {
-    async fn chat(&self, api_key: &str, model: &str, system: &str, messages: &[ChatMessage]) -> Result<String, String> {
+    async fn chat(
+        &self,
+        api_key: &str,
+        model: &str,
+        system: &str,
+        messages: &[ChatMessage],
+        max_tokens: u32,
+    ) -> Result<String, String> {
         let mut all_messages = vec![serde_json::json!({"role": "system", "content": system})];
         all_messages.extend(messages.iter().map(|m| serde_json::json!({"role": m.role, "content": m.content})));
-        let body = serde_json::json!({ "model": model, "messages": all_messages });
+        let body = serde_json::json!({
+            "model": model,
+            "messages": all_messages,
+            "max_completion_tokens": max_tokens,
+        });
 
         let resp = reqwest::Client::new()
             .post("https://api.openai.com/v1/chat/completions")
@@ -221,7 +246,7 @@ pub async fn ai_chat(doc_id: Option<i64>, messages: Vec<ChatMessage>, db: State<
         None => "You are a helpful assistant for a Mandarin Chinese reading app. Keep answers concise.".to_string(),
     };
 
-    provider.chat(&api_key, &settings.model, &system, &messages).await
+    provider.chat(&api_key, &settings.model, &system, &messages, 1024).await
 }
 
 #[tauri::command]
@@ -239,7 +264,7 @@ pub async fn ai_use_in_sentence(word: String, db: State<'_, AppDb>) -> Result<St
         .to_string();
     let messages = vec![ChatMessage { role: "user".into(), content: format!("Word: {word}") }];
 
-    provider.chat(&api_key, &settings.model, &system, &messages).await
+    provider.chat(&api_key, &settings.model, &system, &messages, 1024).await
 }
 
 /// Segmentation fallback: triggered from the frontend specifically when
@@ -266,7 +291,115 @@ pub async fn ai_explain_span(span: String, context: String, db: State<'_, AppDb>
         content: format!("Span: {span}\nSentence: {context}"),
     }];
 
-    provider.chat(&api_key, &settings.model, &system, &messages).await
+    provider.chat(&api_key, &settings.model, &system, &messages, 1024).await
+}
+
+// ---------------------------------------------------------------------------
+// Word splitting (Settings → Word splitter → "Your AI model"); the job that
+// drives it is splitter.rs.
+
+/// What a split request needs, gathered while the DB lock is held so the
+/// network call can run without it.
+pub(crate) struct AiConfig {
+    pub provider: String,
+    pub model: String,
+    api_key: String,
+}
+
+impl AiConfig {
+    /// Cache key: results from one model are kept apart from another's.
+    pub fn model_key(&self) -> String {
+        format!("{}:{}", self.provider, self.model)
+    }
+}
+
+/// AI turned on and a key saved — doesn't touch the network.
+pub(crate) fn ai_config(conn: &Connection) -> Result<AiConfig, String> {
+    let settings = require_enabled(conn)?;
+    let api_key = get_api_key(&settings.provider)?;
+    Ok(AiConfig { provider: settings.provider, model: settings.model, api_key })
+}
+
+/// The cache key for the model currently chosen, without touching the
+/// keychain (see AiConfig::model_key).
+pub(crate) fn current_model_key(conn: &Connection) -> String {
+    let settings = read_settings(conn);
+    format!("{}:{}", settings.provider, settings.model)
+}
+
+pub(crate) fn ai_status(conn: &Connection) -> (bool, bool, String, String) {
+    let settings = read_settings(conn);
+    let has_key = keychain_entry(&settings.provider).and_then(|e| e.get_password().map_err(|e| e.to_string())).is_ok();
+    (settings.enabled, has_key, settings.provider, settings.model)
+}
+
+const SPLIT_SYSTEM: &str = "You split Chinese text into words and tag each word's part of speech, \
+for a reading app for learners of Chinese. Read each piece as a whole and decide every word \
+boundary from its meaning in context.
+
+Rules:
+- Use the input characters exactly, in order: joining your words must give back the piece \
+  exactly (whitespace aside). Never correct, convert, normalise, translate or drop anything, \
+  including punctuation, digits and Latin letters.
+- Keep technical terms, names and fixed expressions together as single words when that is \
+  how they are read (线粒体, 恶性肿瘤, 幽门螺杆菌, 乌鲁木齐); split ordinary phrases into their words.
+- Tag each word with one of: n noun (also names, places, organisations, time words, and \
+  localisers such as 上 中 里), v verb (also modal verbs such as 能 会 要, and 得 meaning \
+  \"must\"), a adjective (also non-predicate adjectives such as 恶性 随机), d adverb, \
+  r pronoun or demonstrative, m numeral, q measure word, p preposition, c conjunction, \
+  u particle (的 地 得 了 着 过 吗 呢 吧 啊 and similar), e interjection, o onomatopoeia, \
+  w punctuation, x anything not Chinese (Latin letters, digits, symbols).
+- Give an idiom or set phrase the part of speech it plays in the sentence.
+
+Reply with JSON only, no commentary: {\"words\": [[\"word/tag\", ...], ...]} with one \
+array per input piece, in the same order.";
+
+/// Splits each piece into (word, tag) pairs with the user's AI model. A
+/// piece whose words don't rebuild it (whitespace aside) comes back None;
+/// Err only when the request itself fails (no network, bad key, …).
+pub(crate) async fn split_pieces(cfg: &AiConfig, pieces: &[String]) -> Result<Vec<Option<Vec<(String, String)>>>, String> {
+    let provider = provider_for(&cfg.provider)?;
+    let input = serde_json::json!({ "pieces": pieces }).to_string();
+    let messages = vec![ChatMessage { role: "user".into(), content: input }];
+    let chars: usize = pieces.iter().map(|p| p.chars().count()).sum();
+    // "word/tag" plus JSON quoting is a few tokens per character.
+    let max_tokens = (chars as u32 * 4 + 512).clamp(1024, 16000);
+    let reply = provider.chat(&cfg.api_key, &cfg.model, SPLIT_SYSTEM, &messages, max_tokens).await?;
+    Ok(parse_split_reply(&reply, pieces))
+}
+
+fn parse_split_reply(reply: &str, pieces: &[String]) -> Vec<Option<Vec<(String, String)>>> {
+    let none = || vec![None; pieces.len()];
+    // Models sometimes wrap JSON in a code fence or a sentence.
+    let (Some(start), Some(end)) = (reply.find('{'), reply.rfind('}')) else {
+        return none();
+    };
+    let Ok(value) = serde_json::from_str::<serde_json::Value>(&reply[start..=end]) else {
+        return none();
+    };
+    let Some(lists) = value["words"].as_array() else {
+        return none();
+    };
+    pieces
+        .iter()
+        .enumerate()
+        .map(|(i, piece)| {
+            let words = lists.get(i)?.as_array()?;
+            let pairs: Vec<(String, String)> = words
+                .iter()
+                .filter_map(|w| w.as_str())
+                .map(|w| match w.rsplit_once('/') {
+                    Some((word, tag)) if !word.is_empty() && tag.chars().all(|c| c.is_ascii_lowercase()) && !tag.is_empty() => {
+                        (word.to_string(), tag.to_string())
+                    }
+                    _ => (w.to_string(), "x".to_string()),
+                })
+                .collect();
+            let joined: String = pairs.iter().map(|(w, _)| w.as_str()).collect::<String>();
+            let strip = |s: &str| s.chars().filter(|c| !c.is_whitespace()).collect::<String>();
+            (strip(&joined) == strip(piece)).then_some(pairs)
+        })
+        .collect()
 }
 
 #[cfg(test)]
@@ -326,5 +459,17 @@ mod tests {
         assert!(provider_for("anthropic").is_ok());
         assert!(provider_for("openai").is_ok());
         assert!(provider_for("not-a-real-provider").is_err());
+    }
+
+    #[test]
+    fn split_reply_parses_and_validates_each_piece() {
+        let pieces = vec!["他从小学钢琴。".to_string(), "门把手坏了".to_string(), "abc".to_string()];
+        let reply = "```json\n{\"words\": [[\"他/r\", \"从小/d\", \"学/v\", \"钢琴/n\", \"。/w\"], \
+                     [\"门/n\", \"把手/n\", \"坏/v\"], [\"1/2/x\"]]}\n```";
+        let out = parse_split_reply(reply, &pieces);
+        assert_eq!(out[0].as_ref().unwrap()[1], ("从小".to_string(), "d".to_string()));
+        assert!(out[1].is_none(), "dropped 了 must be rejected");
+        assert!(out[2].is_none());
+        assert_eq!(parse_split_reply("sorry, no", &pieces), vec![None, None, None]);
     }
 }

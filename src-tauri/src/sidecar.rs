@@ -87,17 +87,48 @@ pub struct ExtractResult {
     /// Per-page interleaved text/image blocks — opaque JSON, since the
     /// frontend is the one that interprets its shape (see PLAN.md phase 2).
     pub blocks: serde_json::Value,
+    /// The splitter that actually ran (see `segmenters`).
+    pub segmenter: String,
 }
 
-pub async fn extract_content(path: &std::path::Path) -> Result<ExtractResult, String> {
-    let mut value = post_json("/extract", serde_json::json!({ "path": path.to_string_lossy() })).await?;
+/// `segmenter`: a local splitter name ("pkuseg", "ltp-base", "ltp-small"),
+/// or None for the best one installed.
+pub async fn extract_content(path: &std::path::Path, segmenter: Option<&str>) -> Result<ExtractResult, String> {
+    let mut value = post_json(
+        "/extract",
+        serde_json::json!({ "path": path.to_string_lossy(), "segmenter": segmenter }),
+    )
+    .await?;
     let page_count = value["page_count"].as_i64().ok_or("sidecar response missing page_count")?;
     let text = value["text"]
         .as_str()
         .ok_or("sidecar response missing text")?
         .to_string();
     let blocks = value["blocks"].take();
-    Ok(ExtractResult { page_count, text, blocks })
+    let segmenter = value["segmenter"].as_str().unwrap_or("pkuseg").to_string();
+    Ok(ExtractResult { page_count, text, blocks, segmenter })
+}
+
+/// Local splitters installed in the sidecar, best first, and the one used
+/// when none is named.
+pub async fn segmenters() -> Result<(Vec<String>, String), String> {
+    let url = format!("http://127.0.0.1:{SIDECAR_PORT}/segmenters");
+    let value: serde_json::Value = reqwest::get(&url)
+        .await
+        .map_err(|e| format!("sidecar request failed: {e}"))?
+        .json()
+        .await
+        .map_err(|e| e.to_string())?;
+    let available = serde_json::from_value(value["available"].clone()).map_err(|e| e.to_string())?;
+    let default = value["default"].as_str().unwrap_or("pkuseg").to_string();
+    Ok((available, default))
+}
+
+/// Checks words from the AI splitter against `text` and returns reader
+/// tokens; Err if they don't rebuild the text exactly.
+pub async fn finalize(text: &str, pairs: &[(String, String)]) -> Result<serde_json::Value, String> {
+    let mut value = post_json("/finalize", serde_json::json!({ "text": text, "pairs": pairs })).await?;
+    Ok(value["tokens"].take())
 }
 
 /// Author-glossed terms in `text` (线粒体自噬(mitophagy)), each with its
@@ -107,10 +138,23 @@ pub async fn extract_glossary(text: &str) -> Result<Vec<crate::glossary::Extract
     serde_json::from_value(value["pairs"].take()).map_err(|e| format!("bad /glossary response: {e}"))
 }
 
-pub async fn render_page(path: &std::path::Path, page_number: i64, dpi: u32) -> Result<serde_json::Value, String> {
+/// `overrides`: block text → tokens the app already has (the AI splitter).
+pub async fn render_page(
+    path: &std::path::Path,
+    page_number: i64,
+    dpi: u32,
+    segmenter: Option<&str>,
+    overrides: Option<serde_json::Value>,
+) -> Result<serde_json::Value, String> {
     post_json(
         "/page",
-        serde_json::json!({ "path": path.to_string_lossy(), "page_number": page_number, "dpi": dpi }),
+        serde_json::json!({
+            "path": path.to_string_lossy(),
+            "page_number": page_number,
+            "dpi": dpi,
+            "segmenter": segmenter,
+            "overrides": overrides,
+        }),
     )
     .await
 }

@@ -17,6 +17,9 @@ pub fn open(app_data_dir: &Path) -> rusqlite::Result<Connection> {
     ensure_column(&conn, "library", "extracted_text", "TEXT")?;
     ensure_column(&conn, "library", "content_blocks", "TEXT")?;
     ensure_column(&conn, "library", "glossary_extracted", "INTEGER NOT NULL DEFAULT 0")?;
+    // The local splitter a document's stored tokens came from; re-split on
+    // open when the user has since chosen another (splitter.rs).
+    ensure_column(&conn, "library", "segmenter", "TEXT")?;
     Ok(conn)
 }
 

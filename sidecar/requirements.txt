@@ -3,7 +3,9 @@ uvicorn==0.34.0
 pymupdf==1.28.2
 jieba==0.42.1
 genanki==0.13.1
-spacy-pkuseg==1.0.2   # primary segmenter; models fetched by scripts/build-sidecar.sh
+spacy-pkuseg==1.0.2   # segmenter when the neural model isn't installed; models fetched by scripts/build-sidecar.sh
+onnxruntime==1.32.0   # runs the neural segmenter (sidecar/neural_model, scripts/export_neural_model.py)
+tokenizers==0.23.3    # its tokenizer; 1.0.0 is an unreleased rework with a different API
 
 # Added in later phases (kept here so the file stays the single source of truth):
 # spacy       — Phase 7, POS accuracy pass

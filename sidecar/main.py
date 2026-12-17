@@ -18,6 +18,7 @@ from anki_export import export_apkg
 from pdf_extract import NoTextLayerError, extract_content, render_page
 from paper_glossary import extract_glossary
 from segmentation import warm_up as warm_up_segmenter
+from segmentation import available_backends, finalize, resolve_backend
 from segmentation import words as segment_words
 
 app = FastAPI(title="Midget Mandarin sidecar")
@@ -30,12 +31,21 @@ def health() -> dict:
 
 class ExtractRequest(BaseModel):
     path: str
+    segmenter: str | None = None  # Settings → Word splitter; None = best installed
 
 
 class PageRequest(BaseModel):
     path: str
     page_number: int
     dpi: int = 150
+    segmenter: str | None = None
+    # block text → tokens the app already has (the user's AI splitter)
+    overrides: dict[str, list[list[str]]] | None = None
+
+
+class FinalizeRequest(BaseModel):
+    text: str
+    pairs: list[list[str]]
 
 
 class GlossaryRequest(BaseModel):
@@ -51,7 +61,7 @@ class ExportAnkiRequest(BaseModel):
 @app.post("/extract")
 def extract(req: ExtractRequest) -> dict:
     try:
-        return extract_content(req.path)
+        return extract_content(req.path, req.segmenter)
     except pymupdf.FileNotFoundError:
         raise HTTPException(status_code=404, detail="file not found")
     except NoTextLayerError:
@@ -66,13 +76,29 @@ def extract(req: ExtractRequest) -> dict:
 @app.post("/page")
 def page(req: PageRequest) -> dict:
     try:
-        return render_page(req.path, req.page_number, req.dpi)
+        return render_page(req.path, req.page_number, req.dpi, req.segmenter, req.overrides)
     except pymupdf.FileNotFoundError:
         raise HTTPException(status_code=404, detail="file not found")
     except IndexError as e:
         raise HTTPException(status_code=400, detail=str(e))
     except pymupdf.FileDataError as e:
         raise HTTPException(status_code=400, detail=f"could not read PDF: {e}")
+
+
+@app.get("/segmenters")
+def segmenters() -> dict:
+    """Installed splitters, best first, and the one used when none is named."""
+    return {"available": available_backends(), "default": resolve_backend(None)}
+
+
+@app.post("/finalize")
+def finalize_tokens(req: FinalizeRequest) -> dict:
+    """Checks the AI splitter's words for one paragraph and returns reader
+    tokens, or 422 if they don't rebuild the text exactly."""
+    tokens = finalize(req.text, req.pairs)
+    if tokens is None:
+        raise HTTPException(status_code=422, detail="words don't rebuild the text")
+    return {"tokens": tokens}
 
 
 @app.post("/glossary")

@@ -31,6 +31,18 @@ for name in ('spacy_ontonotes', 'postag'):
 fi
 rm -f "$MODELS"/*.zip
 
+# The neural splitters (ONNX exports of LTP) are bundled only if they have
+# been exported into sidecar/neural_models/<name> by
+# scripts/export_neural_model.py; without them the app uses pkuseg. LTP's licence is free for research by
+# universities and individuals only — other use needs a licence from
+# HIT-SCIR — so it is never downloaded here automatically.
+NEURAL="$SIDECAR/neural_models"
+NEURAL_ARGS=()
+if ls "$NEURAL"/*/model.onnx >/dev/null 2>&1; then
+  echo "Bundling neural splitters: $(cd "$NEURAL" && ls -d */ | tr -d / | tr '\n' ' ')(LTP: check its licence before distributing this build)"
+  NEURAL_ARGS=(--add-data "$NEURAL:neural_models")
+fi
+
 cd "$SIDECAR"
 "$PY" -m PyInstaller \
   --noconfirm \
@@ -48,6 +60,14 @@ cd "$SIDECAR"
   --collect-all genanki \
   --collect-submodules uvicorn \
   --hidden-import pymupdf \
+  --hidden-import neural_segmenter \
+  --hidden-import onnxruntime \
+  --hidden-import tokenizers \
+  ${NEURAL_ARGS[@]+"${NEURAL_ARGS[@]}"} \
   main.py
+
+# onnxruntime's Python binding is self-contained; the separate C-API
+# library (~35 MB) it ships alongside is never loaded.
+rm -f "$SIDECAR"/dist/midget-mandarin-sidecar/_internal/onnxruntime/capi/libonnxruntime.*.dylib
 
 echo "Sidecar built at $SIDECAR/dist/midget-mandarin-sidecar"
