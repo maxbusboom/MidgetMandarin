@@ -222,3 +222,146 @@ A log of code changes made with Claude, newest last. Each entry gives its date (
 - **`src-tauri/src/lib.rs`**: registers the two commands.
 - **`src-tauri/capabilities/default.json`**: allows `core:window:allow-set-theme` (title bar follows the mode).
 - **`src-tauri/tauri.conf.json`**: the window opens at 1200×800, with a minimum size of 900×600.
+
+## 9. Softer, theme-matched word highlighting with a colour key — 2026-12-16 (uncommitted)
+
+**Goal:** make the noun/verb/adjective highlighting less intense, colour it to match each theme, and show what the colours mean.
+
+- **`src/theme.ts`**:
+  - **Highlight colours per theme:** each theme now has its own noun, verb, adjective and idiom-underline colours, in light and dark versions, chosen to sit with that theme's palette. For example, Cinnabar uses muted steel blue, sage, terracotta and ochre; Sepia uses dusty blue, olive, rust and brown.
+  - **How they're applied:** `applyAppearance` sets them as the `--hl-*` CSS variables.
+  - **New setting:** `legend` (show or hide the colour key), on by default.
+- **`src/index.css`**:
+  - **Highlight colours:** these no longer live in the CSS; theme.ts sets them.
+  - **Lower opacities:**
+    - Reflow text: 10% (was 14%) in light mode, 14% (was 20%) in dark.
+    - On PDF pages: 20% (was 28%) in light mode, 24% (was 32%) in dark.
+    - Idiom underline: now 75–80% instead of solid.
+  - **Hovering a word on a PDF page** now tints it with the theme's accent instead of amber.
+  - **Swatch classes:** new `sw-*` classes for the legend.
+- **`src/Reader.tsx`**:
+  - New `HighlightLegend`: a small "Colour key" card in the reader's bottom-left corner (Noun, Verb, Adjective, and 成语 for Idiom), drawn in the current theme's colours.
+  - The ✕ hides it to a small palette button that brings it back.
+  - It doesn't appear when highlighting is turned off.
+- **`src/Settings.tsx`**:
+  - New "Show colour key" switch under Appearance, shown while highlighting is on.
+  - Each theme card shows that theme's three highlight colours.
+
+## 10. Re-joining split words (恶性 + 肿瘤 → 恶性肿瘤), and colouring 区别词 as adjectives — 2026-12-16 (uncommitted)
+
+**Goal:** fix words the splitter breaks apart. One fragment came out uncoloured beside a coloured word (恶性 / 肿瘤), and a click looked up only half the word. The rule: an uncoloured fragment is joined to its left or right neighbour when the two together are a CC-CEDICT word, otherwise left alone.
+
+### Testing before implementing
+- **The rule as first proposed** (join any uncoloured token when the pair is a dictionary word) was run over the full text of the library's documents (about 54,000 characters) and over sentences written to break it. It went wrong often, nearly always through grammar words:
+  - 细胞中的作用 → 中的 (中 + 的); 30 times in the library text alone
+  - 对本研究 → 对本
+  - 门把手 → 门把
+  - 来了一个人 → 一个人 (CC-CEDICT: "alone")
+- **With the guards below,** it made no wrong joins on the library text, on 34 hand-written test sentences, or on 24 adverb + verb traps (才能, 都会, 将来, 还是, 都要, 均能 …).
+- **Correct joins it makes:**
+  - 随机效应, 恶性肿瘤, 良性肿瘤, 单克隆抗体
+  - 后验概率 (from 后 + 验概率), 先验概率, 置信区间 (from 置信区 + 间)
+  - 中位数, 本体论, 等高线, 周围神经, 双侧/单侧, 人工智能
+  - 不能, 较大, 一种, …
+
+### Changes
+- **`sidecar/segmentation.py`**:
+  - **`_merge_fragments`:** any token that isn't a noun, verb or adjective may join its left or right neighbour if the pair is a CC-CEDICT word.
+    - The longest result wins; on a tie, the side that is a noun, verb or adjective.
+    - A joined token doesn't join again.
+    - It takes the tag of its content part, so 恶性肿瘤 is coloured as a noun.
+  - **Never joined:**
+    - the particles 的 地 得 了 着 过 之 所 and 吗 呢 吧 啊 么
+    - prepositions (p), conjunctions (c), modal particles (y), punctuation and whitespace
+    - a number + measure word that is already a unit (tag m, 2+ characters, e.g. 一个)
+  - **CC-CEDICT word list:** read from `cedict.sqlite`, whose path comes from `MIDGET_MANDARIN_CEDICT` (falls back to the repo copy). If it's missing, nothing is joined.
+  - **`_realign` / jieba fallback:** now keep the tagger's tags so the join can use them. Colouring happens after joining.
+  - **`_bucket`:** tag b (区别词: 恶性, 随机, 主要, 急性) is now coloured as an adjective instead of left plain.
+  - **Unchanged:** tokens still reproduce the input text exactly. Checked on all 1,105 test lines.
+- **`src-tauri/src/sidecar.rs`**: passes `MIDGET_MANDARIN_CEDICT` to the sidecar.
+- **`src-tauri/src/cedict.rs`**: `cedict_path` is now public for that.
+
+### Effect
+- **Original Pages** view uses the new splitting immediately (words are worked out when a page is shown).
+- **Reflow** view of documents imported earlier keeps the old splitting until the PDF is re-imported, because its words were stored at import.
+
+## 11. Re-joining words split into two coloured halves (线 + 粒体 → 线粒体) — 2026-12-16 (uncommitted)
+
+**Goal:** extend entry 10 to splits where both halves got a colour, e.g. 线/n + 粒体/n. Entry 10 only joined uncoloured fragments.
+
+### Testing before implementing
+Every place where two adjacent coloured tokens together form a CC-CEDICT word was listed. Sources: the library's documents plus 34 new test sentences of compounds and ambiguous phrases (学生会, 研究生命, 发展中国家, 天气预报说明天 …).
+
+- **At least one half is not a word on its own:** 6 different joins, all correct:
+  - 线粒体 (线 + 粒体)
+  - 后验概率 (后验 + 概率)
+  - 正态分布 (正态 + 分布)
+  - 中性粒细胞 (中性粒 + 细胞)
+  - 中位数 (中位 + 数)
+  - 近似解 (近 + 似解)
+- **Both halves are real words:** about 50 different joins. Most are reasonable compounds (临床医学, 自然语言, 深度学习), but some are wrong in context:
+  - 每一研究报告多个效应量 ("each study reports …") → 研究报告 "research report"
+  - 概率比为1 → 比为
+
+### Rule implemented
+Two adjacent coloured tokens are joined only when the pair is a CC-CEDICT word **and** at least one half is not a dictionary word by itself, i.e. it really is a fragment. Two real words are left separate. The lookup's "Part of" already offers the compound (深度 → 深度学习).
+
+### Changes
+- **`sidecar/segmentation.py`**:
+  - `_merge_fragments` now also joins a coloured token with the coloured token after it, under that rule.
+  - The joined word is a noun if its first half is a noun; otherwise it takes the second half's tag.
+  - The comment block records the test results and the 研究报告 counter-example.
+- **Checked:** tokens still reproduce the input text exactly on all 1,139 test lines.
+
+### Effect
+- **Needs a restart:** the sidecar must be restarted to pick this up (restart `npm run tauri dev`). After that, Original Pages view uses it immediately.
+- **Reflow:** documents imported earlier need re-importing.
+
+## 12. Colours for every part of speech, and switches to turn highlighting on and off — 2026-12-16 (uncommitted)
+
+**Goal:** colour all the main parts of speech, not just nouns, verbs and adjectives, and make highlighting easy to switch on and off, as a whole and per category.
+
+### Categories
+Grouped from the splitter's PKU tags:
+
+| Category | Tags | Examples |
+|---|---|---|
+| Noun | n*, s (place), t (time), f (localizer), j (abbreviation) | 书, 家里, 今天, 中 |
+| Verb | v* | 看 |
+| Adjective | a*, b (区别词), z (状态词) | 好, 恶性 |
+| Adverb | d | 很 |
+| Pronoun | r | 我 |
+| Number & measure | m, q | 三 个 |
+| Preposition | p | 在 |
+| Conjunction | c | 和 |
+| Particle | u, y | 的 了 着 过 吗 呢 吧 |
+| Idiom | idiom list, dotted underline | 成语 |
+
+Interjections, onomatopoeia, morphemes and punctuation stay uncoloured.
+
+### Changes
+- **`sidecar/segmentation.py`**:
+  - New `_CATEGORY` table maps a tag's first letter to its category; `_bucket` uses it.
+  - Fragment re-joining (entries 10–11) still looks only at nouns, verbs and adjectives.
+- **`src/theme.ts`**:
+  - New `POS_CATEGORIES` (label and example for each).
+  - **Colours:**
+    - Noun, verb and adjective keep each theme's hand-picked colours.
+    - Adverb, pronoun, number, preposition and conjunction use shared hues (violet, rose, gold, teal, periwinkle) at each theme's own saturation (`posSaturation`: 14% for Graphite up to 42% for Indigo), with lighter versions in dark mode.
+    - Particles use the theme's own grey.
+  - New `posOff` appearance setting: the categories switched off. It's written to `<html data-hl-off="…">`.
+- **`src/index.css`**:
+  - Classes `hl-*` (reflow), `ov-*` (PDF pages) and `sw-*` (swatches) for all nine colours.
+  - Rules that blank everything when highlighting is off, or one category when it's in `data-hl-off`.
+  - The hover tint still shows on uncoloured words.
+- **`src/Reader.tsx`**:
+  - New highlighter button in the toolbar turns all part-of-speech colours on or off.
+  - The colour key now lists all ten categories with an example word. Clicking a row turns that colour on or off; switched-off rows are struck through.
+- **`src/Settings.tsx`**:
+  - "Highlight parts of speech" switch.
+  - New "Parts of speech to colour" chips to switch each category.
+  - The preview sentence now uses every category.
+
+### Effect
+- **Original Pages:** shows the new categories once the sidecar restarts (restart `npm run tauri dev`).
+- **Reflow:** documents imported earlier show only noun, verb and adjective colours until re-imported.

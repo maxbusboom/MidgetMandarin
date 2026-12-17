@@ -12,15 +12,77 @@ import {
   ChevronUp,
   ExternalLink,
   FileText,
+  Highlighter,
   MessageSquare,
+  Palette,
   Type,
+  X,
   ZoomIn,
   ZoomOut,
 } from "lucide-react";
 import { IconButton, Segmented } from "./ui";
+import { POS_CATEGORIES, useAppearanceContext, type PosCategory } from "./theme";
+
+// A key to the part-of-speech colours, floating in the reader's corner.
+// Each row switches its colour on or off. Hidden entirely when highlighting
+// is off (toolbar button); collapses to a small button.
+function HighlightLegend() {
+  const { appearance, update } = useAppearanceContext();
+  if (!appearance.highlights) return null;
+  if (!appearance.legend) {
+    return (
+      <div className="absolute bottom-5 left-5 z-20 rounded-full border border-line bg-surface/95 shadow-lg backdrop-blur">
+        <IconButton icon={Palette} label="Show colour key" size="sm" className="rounded-full" onClick={() => update({ legend: true })} />
+      </div>
+    );
+  }
+  const off = new Set(appearance.posOff);
+  function toggle(id: PosCategory) {
+    update({ posOff: off.has(id) ? appearance.posOff.filter((c) => c !== id) : [...appearance.posOff, id] });
+  }
+  return (
+    <div className="absolute bottom-5 left-5 z-20 w-48 rounded-xl border border-line bg-surface/95 p-2 text-xs shadow-lg backdrop-blur">
+      <div className="mb-1 flex items-center justify-between pl-1.5">
+        <span className="text-[10px] font-semibold tracking-wide text-faint uppercase">Colour key</span>
+        <button
+          onClick={() => update({ legend: false })}
+          title="Hide colour key"
+          aria-label="Hide colour key"
+          className="rounded p-0.5 text-faint hover:bg-subtle hover:text-fg"
+        >
+          <X size={13} />
+        </button>
+      </div>
+      {POS_CATEGORIES.map((c) => {
+        const on = !off.has(c.id);
+        return (
+          <button
+            key={c.id}
+            onClick={() => toggle(c.id)}
+            role="switch"
+            aria-checked={on}
+            title={on ? `Stop colouring ${c.label.toLowerCase()}s` : `Colour ${c.label.toLowerCase()}s`}
+            className={`flex w-full items-center gap-2 rounded-md px-1.5 py-1 text-left transition-colors hover:bg-subtle ${
+              on ? "text-fg" : "text-faint"
+            }`}
+          >
+            {c.id === "i" ? (
+              <span className={`font-zh-simplified w-5 shrink-0 text-[10px] ${on ? "hl-i" : ""}`}>成</span>
+            ) : (
+              <span className={`h-3 w-5 shrink-0 rounded-sm ${on ? `sw-${c.id}` : "border border-line"}`} />
+            )}
+            <span className={`flex-1 ${on ? "" : "line-through"}`}>{c.label}</span>
+            <span className="font-zh-simplified text-faint">{c.example}</span>
+          </button>
+        );
+      })}
+    </div>
+  );
+}
 
 // "i" = idiom/proverb the sidecar merged into one token (sidecar/segmentation.py).
-type Bucket = "n" | "v" | "a" | "o" | "i";
+// Other letters are parts of speech (theme.ts POS_CATEGORIES); "o" is uncoloured.
+type Bucket = "n" | "v" | "a" | "d" | "r" | "m" | "p" | "c" | "u" | "o" | "i";
 type Token = [string, Bucket];
 type ContentItem =
   | { type: "text"; tokens: Token[] }
@@ -59,13 +121,7 @@ const charLength = (s: string) => Array.from(s).length;
 // Faint per PLAN.md's "faintly highlighted" — light tints only, everything
 // else (particles, punctuation, numbers, ...) stays plain. Colours live in
 // index.css (hl-*) so they follow light/dark mode and can be switched off.
-const BUCKET_CLASS: Record<Bucket, string> = {
-  n: "hl-n",
-  v: "hl-v",
-  a: "hl-a",
-  o: "",
-  i: "hl-i",
-};
+const BUCKET_CLASS = (b: Bucket) => (b === "o" ? "" : `hl-${b}`);
 
 function Reflow({
   blocks,
@@ -117,7 +173,7 @@ function Reflow({
                         onClick={(e) =>
                           onWordClick(text, { x: e.clientX, y: e.clientY }, sentenceContext, tokenOffset)
                         }
-                        className={`word-hover cursor-pointer rounded-sm ${BUCKET_CLASS[bucket]}`}
+                        className={`word-hover cursor-pointer rounded-sm ${BUCKET_CLASS(bucket)}`}
                       >
                         {text}
                       </span>
@@ -137,13 +193,7 @@ function Reflow({
 
 // Same faint tint used in Reflow, but with alpha so the underlying rendered
 // glyphs (baked into the page image) stay legible under the highlight.
-const OVERLAY_BUCKET_CLASS: Record<Bucket, string> = {
-  n: "ov-n",
-  v: "ov-v",
-  a: "ov-a",
-  o: "",
-  i: "ov-i",
-};
+const OVERLAY_BUCKET_CLASS = (b: Bucket) => (b === "o" ? "" : `ov-${b}`);
 
 // Neighbouring words on the page stand in for a sentence: enough for the
 // lookup to spot a compound or idiom the click is part of.
@@ -231,7 +281,7 @@ function PageSlot({
                 onWordClick(w.text, { x: e.clientX, y: e.clientY }, before + after, charLength(before));
               }}
               title={w.text}
-              className={`ov-hover absolute cursor-pointer ${OVERLAY_BUCKET_CLASS[w.pos]}`}
+              className={`ov-hover absolute cursor-pointer ${OVERLAY_BUCKET_CLASS(w.pos)}`}
               style={{
                 left: w.x0 * scale,
                 top: w.y0 * scale,
@@ -379,6 +429,7 @@ export function Reader({ id, onBack }: { id: number; onBack: () => void }) {
   const [showSettings, setShowSettings] = useState(false);
   const [showChat, setShowChat] = useState(false);
   const { settings, update: updateSettings } = useReadingSettings();
+  const { appearance, update: updateAppearance } = useAppearanceContext();
 
   useEffect(() => {
     invoke<DocumentText>("get_document", { id })
@@ -470,13 +521,20 @@ export function Reader({ id, onBack }: { id: number; onBack: () => void }) {
               { value: "reflow", label: <><AlignLeft size={14} /> Reflow</>, title: "Text only, in your reading settings" },
             ]}
           />
+          <IconButton
+            icon={Highlighter}
+            label={appearance.highlights ? "Turn off part-of-speech colours" : "Turn on part-of-speech colours"}
+            active={appearance.highlights}
+            onClick={() => updateAppearance({ highlights: !appearance.highlights })}
+          />
           <span className="h-6 w-px bg-line" />
           <IconButton icon={MessageSquare} label="Chat about this document" active={showChat} onClick={() => setShowChat((s) => !s)} />
           <IconButton icon={ExternalLink} label="Open chat in a separate window" onClick={handleDetachChat} />
         </div>
       </header>
 
-      <div className="min-h-0 flex-1">
+      <div className="relative min-h-0 flex-1">
+        {doc && <HighlightLegend />}
         {error && <p className="p-6 text-sm text-danger">{error}</p>}
 
         {doc && view === "reflow" && (

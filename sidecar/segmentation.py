@@ -7,8 +7,14 @@ fallback, used when the pkuseg models aren't present and for any text pkuseg's
 output can't be realigned to.
 
 Both taggers use PKU/ICTCLAS-style tags whose first letter is the broad
-category (n=noun family, v=verb family, a=adjective family); bucketing on
-that letter is the "faintly highlight nouns/verbs/adjectives" requirement.
+category (n=noun family, v=verb family, a=adjective family, b=non-predicate
+adjective such as 恶性/随机); bucketing on that letter is the "faintly
+highlight nouns/verbs/adjectives" requirement, extended to the other parts
+of speech (_CATEGORY) so each can be coloured and switched on or off.
+
+A fragment the segmenter split off a word (恶性 / 肿瘤, 后 / 验概率) is then
+glued back onto its neighbour when the two together are a CC-CEDICT word;
+see _merge_fragments for the rule and the cases it must not touch.
 
 Contract callers rely on (pdf_extract._word_boxes walks tokens in lockstep
 with per-character boxes): the returned tokens always concatenate back to
@@ -22,12 +28,39 @@ import sys
 import threading
 from pathlib import Path
 
+import sqlite3
+
 import jieba
 import jieba.posseg as pseg
 
 log = logging.getLogger("segmentation")
 
+# Nouns, verbs, adjectives: the "content" words fragment re-joining is about.
 _HIGHLIGHT_PREFIXES = {"n", "v", "a"}
+
+# Part-of-speech categories the reader colours, by first letter of the PKU /
+# ICTCLAS tag. Everything else (interjections, onomatopoeia, morphemes,
+# punctuation, the taggers' idiom tags) is "o", uncoloured; "i" is reserved
+# for idioms found by mark_idioms.
+_CATEGORY = {
+    "n": "n",  # nouns, names (nr ns nt nz)
+    "s": "n",  # place words (家里, 山上)
+    "t": "n",  # time words (今天, 从前)
+    "f": "n",  # localizers (上, 中, 之间), "nouns of locality"
+    "j": "n",  # abbreviations
+    "v": "v",
+    "a": "a",
+    "b": "a",  # 区别词, non-predicate adjectives (恶性, 随机, 主要)
+    "z": "a",  # 状态词, descriptive adjectives (雪白)
+    "d": "d",  # adverbs
+    "r": "r",  # pronouns
+    "m": "m",  # numerals
+    "q": "m",  # measure words, grouped with numbers (三 个, 一 种)
+    "p": "p",  # prepositions
+    "c": "c",  # conjunctions
+    "u": "u",  # particles (的 了 着 过)
+    "y": "u",  # sentence-final particles (吗 呢 吧)
+}
 _PKUSEG_MODEL = "spacy_ontonotes"
 
 
@@ -91,12 +124,13 @@ def _bucket(word: str, flag: str) -> str:
     # "Hello" as v) — only highlight actual Chinese words.
     if not _has_cjk(word):
         return "o"
-    return flag[:1] if flag[:1] in _HIGHLIGHT_PREFIXES else "o"
+    return _CATEGORY.get(flag[:1], "o")
 
 
 def _realign(text: str, pairs) -> list[list[str]] | None:
     """pkuseg drops whitespace from its output; put it back so the tokens
-    partition `text` exactly. Returns None if the output doesn't line up."""
+    partition `text` exactly. Returns [word, tag] pairs (whitespace tagged
+    "w"), or None if the output doesn't line up."""
     tokens = []
     idx = 0
     for word, flag in pairs:
@@ -104,20 +138,143 @@ def _realign(text: str, pairs) -> list[list[str]] | None:
         while idx < len(text) and text[idx].isspace():
             idx += 1
         if idx > start:
-            tokens.append([text[start:idx], "o"])
+            tokens.append([text[start:idx], "w"])
         if text[idx : idx + len(word)] != word:
             return None
-        tokens.append([word, _bucket(word, flag)])
+        tokens.append([word, flag])
         idx += len(word)
     if idx < len(text):
         if not text[idx:].isspace():
             return None
-        tokens.append([text[idx:], "o"])
+        tokens.append([text[idx:], "w"])
     return tokens
 
 
-def _jieba_tokens(text: str) -> list[list[str]]:
-    return [[word, _bucket(word, flag)] for word, flag in pseg.cut(text)]
+def _jieba_pairs(text: str) -> list[list[str]]:
+    return [[word, flag] for word, flag in pseg.cut(text)]
+
+
+# ---------------------------------------------------------------------------
+# Re-joining fragments
+#
+# The segmenter sometimes leaves part of a word as its own uncoloured token:
+# 恶性/b 肿瘤/n, 后/f 验概率/n, 置信区/n 间/f, 双/m 侧/f. Such a fragment
+# (any token that isn't a noun, verb or adjective) is joined to its left or
+# right neighbour when the pair is a CC-CEDICT word.
+#
+# Tested on the library's papers and on sentences built to break it. Without
+# the guards below it went wrong often, nearly always through grammar words:
+#   细胞中的作用 → 中的 (in + 的), 对本研究 → 对本, 门把手 → 门把,
+#   来了一个人 → 一个人 ("alone"). So these never take part in a join:
+#   - particles 的 地 得 了 着 过 之 所 and sentence-final 吗 呢 吧 啊 么
+#   - prepositions (p), conjunctions (c), modal particles (y), punctuation
+#   - a number + measure that's already a unit (一个, 三种), tag m, 2+ chars
+#
+# Two coloured tokens (线/n 粒体/n, 后验/v 概率/n, 中性粒/n 细胞/n) are joined
+# only when one of them isn't a dictionary word on its own, i.e. it really is
+# a fragment. Joining two real words that happen to form an entry went wrong
+# in testing (每一研究报告多个效应量 → 研究报告 "research report", where it
+# means "each study reports"), and "Part of" in the lookup already offers
+# such compounds, so those stay as they are.
+
+_JOIN_BLOCKED_TAGS = {"p", "c", "y", "w", "e", "o", "x"}
+_JOIN_BLOCKED_WORDS = set("的地得了着过之所吗呢吧啊么")
+
+_cedict_words: set[str] | None = None
+
+
+def _dictionary_words() -> set[str]:
+    global _cedict_words
+    if _cedict_words is None:
+        path = os.environ.get("MIDGET_MANDARIN_CEDICT") or str(
+            Path(__file__).resolve().parent.parent / "data" / "cedict" / "cedict.sqlite"
+        )
+        words: set[str] = set()
+        try:
+            con = sqlite3.connect(f"file:{path}?mode=ro", uri=True)
+            try:
+                for simp, trad in con.execute("SELECT simplified, traditional FROM dictionary"):
+                    words.add(simp)
+                    words.add(trad)
+            finally:
+                con.close()
+        except sqlite3.Error:
+            log.warning("CC-CEDICT not found at %s; split words won't be re-joined", path)
+        _cedict_words = words
+    return _cedict_words
+
+
+def _content(flag: str) -> bool:
+    return flag[:1] in _HIGHLIGHT_PREFIXES
+
+
+def _joinable(word: str, flag: str) -> bool:
+    return (
+        _has_cjk(word)
+        and flag[:1] not in _JOIN_BLOCKED_TAGS
+        and word not in _JOIN_BLOCKED_WORDS
+        and not (flag[:1] == "m" and len(word) > 1)
+    )
+
+
+def _merge_fragments(pairs: list[list[str]]) -> list[list[str]]:
+    words = _dictionary_words()
+    if not words:
+        return pairs
+    out: list[list[str]] = []
+    joined_last = False  # a token made by a join doesn't join again
+    i = 0
+    while i < len(pairs):
+        word, flag = pairs[i]
+        if _content(flag) and _has_cjk(word) and i + 1 < len(pairs):
+            nxt, nflag = pairs[i + 1]
+            if (
+                _content(nflag)
+                and _has_cjk(nxt)
+                and word + nxt in words
+                and (word not in words or nxt not in words)
+            ):
+                # Nouns win (线粒体 is a noun even if 粒体 was tagged
+                # otherwise); else the last part, the head of a compound.
+                tag = flag if flag[:1] == "n" else nflag
+                out.append([word + nxt, tag])
+                joined_last = True
+                i += 2
+                continue
+        if _content(flag) or not _joinable(word, flag):
+            out.append([word, flag])
+            joined_last = False
+            i += 1
+            continue
+        options = []  # (length, prefers-content, side)
+        if out and not joined_last and _joinable(*out[-1]) and out[-1][0] + word in words:
+            options.append((len(out[-1][0]) + len(word), _content(out[-1][1]), "left"))
+        if i + 1 < len(pairs) and _joinable(*pairs[i + 1]) and word + pairs[i + 1][0] in words:
+            options.append((len(word) + len(pairs[i + 1][0]), _content(pairs[i + 1][1]), "right"))
+        if not options:
+            out.append([word, flag])
+            joined_last = False
+            i += 1
+            continue
+        # Longest word wins; on a tie, the side that is a noun/verb/adjective.
+        side = max(options)[2]
+        if side == "left":
+            other = out.pop()
+            parts = [other, [word, flag]]
+            i += 1
+        else:
+            parts = [[word, flag], pairs[i + 1]]
+            i += 2
+        # The joined word takes the tag of its content part (恶性+肿瘤 → n),
+        # so it is coloured like the word the fragment belonged to.
+        tag = next((f for _, f in parts if _content(f)), parts[0][1])
+        out.append([parts[0][0] + parts[1][0], tag])
+        joined_last = True
+    return out
+
+
+def _to_tokens(pairs: list[list[str]]) -> list[list[str]]:
+    return [[word, _bucket(word, flag)] for word, flag in _merge_fragments(pairs)]
 
 
 # Latin words/numbers and ASCII punctuation. pkuseg mis-segments Chinese
@@ -130,11 +287,11 @@ _LATIN_RE = re.compile(r"[A-Za-z0-9]+(?:[.'’\-][A-Za-z0-9]+)*|[!-/:-@\[-`{-~]"
 def _segment_chinese(text: str) -> list[list[str]]:
     seg = _pkuseg()
     if seg is not None and text:
-        tokens = _realign(text, seg.cut(text))
-        if tokens is not None:
-            return tokens
+        pairs = _realign(text, seg.cut(text))
+        if pairs is not None:
+            return _to_tokens(pairs)
         log.warning("pkuseg output didn't align with input; using jieba for this span")
-    return _jieba_tokens(text)
+    return _to_tokens(_jieba_pairs(text))
 
 
 def _segment(text: str) -> list[list[str]]:

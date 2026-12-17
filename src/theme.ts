@@ -21,12 +21,72 @@ export interface Palette {
   onAccent: string; // text on a solid accent button
 }
 
+// Reader highlight colours as "r g b" (index.css picks the opacity):
+// nouns, verbs, adjectives, and the dotted underline under idioms. Each theme
+// has its own set, chosen to sit with its palette rather than fight it.
+export interface Highlights {
+  n: string;
+  v: string;
+  a: string;
+  i: string;
+}
+
 export interface Theme {
   id: ThemeId;
   name: string;
   zh: string;
   light: Palette;
   dark: Palette;
+  hl: { light: Highlights; dark: Highlights };
+  // Saturation (%) for the other parts of speech, whose hues are shared (see
+  // EXTRA_HUES): low for Graphite and Sepia, higher for the bolder themes.
+  posSaturation: number;
+}
+
+// The parts of speech the reader can colour (sidecar/segmentation.py
+// _CATEGORY), in legend order; "i" is the idiom underline.
+export type PosCategory = "n" | "v" | "a" | "d" | "r" | "m" | "p" | "c" | "u" | "i";
+
+export const POS_CATEGORIES: { id: PosCategory; label: string; example: string }[] = [
+  { id: "n", label: "Noun", example: "书" },
+  { id: "v", label: "Verb", example: "看" },
+  { id: "a", label: "Adjective", example: "好" },
+  { id: "d", label: "Adverb", example: "很" },
+  { id: "r", label: "Pronoun", example: "我" },
+  { id: "m", label: "Number & measure", example: "三个" },
+  { id: "p", label: "Preposition", example: "在" },
+  { id: "c", label: "Conjunction", example: "和" },
+  { id: "u", label: "Particle", example: "的" },
+  { id: "i", label: "Idiom", example: "成语" },
+];
+
+// Hues for the parts of speech beyond noun/verb/adjective, spread around
+// the wheel away from the themes' noun (blue), verb (green) and adjective
+// (red-orange) colours. Particles use the theme's own grey instead.
+const EXTRA_HUES: Record<"d" | "r" | "m" | "p" | "c", number> = { d: 280, r: 330, m: 45, p: 165, c: 245 };
+
+function hslTriple(h: number, s: number, l: number): string {
+  const sat = s / 100;
+  const lig = l / 100;
+  const k = (n: number) => (n + h / 30) % 12;
+  const a = sat * Math.min(lig, 1 - lig);
+  const f = (n: number) => lig - a * Math.max(-1, Math.min(k(n) - 3, 9 - k(n), 1));
+  return [f(0), f(8), f(4)].map((x) => Math.round(x * 255)).join(" ");
+}
+
+function hexTriple(hex: string): string {
+  const v = parseInt(hex.slice(1), 16);
+  return [(v >> 16) & 255, (v >> 8) & 255, v & 255].join(" ");
+}
+
+// Every category's colour for a theme and mode, as "r g b".
+export function posColours(theme: Theme, dark: boolean): Record<PosCategory, string> {
+  const base = theme.hl[dark ? "dark" : "light"];
+  const lightness = dark ? 70 : 46;
+  const extra = Object.fromEntries(
+    Object.entries(EXTRA_HUES).map(([k, h]) => [k, hslTriple(h, theme.posSaturation, lightness)]),
+  ) as Record<keyof typeof EXTRA_HUES, string>;
+  return { ...base, ...extra, u: hexTriple(theme[dark ? "dark" : "light"].muted) };
 }
 
 export type ThemeId = "cinnabar" | "jade" | "indigo" | "sepia" | "graphite";
@@ -48,6 +108,11 @@ export const THEMES: Theme[] = [
       fg: "#ECE7DF", muted: "#A9A096", faint: "#7A7269",
       accent: "#E07A5F", accentHover: "#E98E75", accentSoft: "#3A2621", accentFg: "#F0A48F", onAccent: "#1A0F0B",
     },
+    posSaturation: 38,
+    hl: {
+      light: { n: "70 130 160", v: "105 140 85", a: "196 110 80", i: "185 135 40" },
+      dark: { n: "120 175 205", v: "150 190 125", a: "232 150 120", i: "225 180 90" },
+    },
   },
   {
     id: "jade",
@@ -62,6 +127,11 @@ export const THEMES: Theme[] = [
       app: "#131816", canvas: "#0E1211", surface: "#1A201E", subtle: "#222A27", line: "#2E3834",
       fg: "#E4ECE8", muted: "#9AA8A1", faint: "#6E7C75",
       accent: "#5FBFA8", accentHover: "#78CCB8", accentSoft: "#1C332D", accentFg: "#8AD6C3", onAccent: "#08140F",
+    },
+    posSaturation: 34,
+    hl: {
+      light: { n: "60 120 170", v: "47 125 109", a: "160 100 150", i: "180 140 50" },
+      dark: { n: "110 170 220", v: "95 191 168", a: "205 150 195", i: "225 190 100" },
     },
   },
   {
@@ -78,6 +148,11 @@ export const THEMES: Theme[] = [
       fg: "#E5E8F0", muted: "#A0A6B8", faint: "#707789",
       accent: "#8C9BEA", accentHover: "#A2AEEF", accentSoft: "#252B48", accentFg: "#B0BCF5", onAccent: "#0D1030",
     },
+    posSaturation: 42,
+    hl: {
+      light: { n: "63 81 168", v: "45 135 125", a: "170 90 140", i: "190 140 50" },
+      dark: { n: "140 155 234", v: "110 200 185", a: "215 140 190", i: "230 190 100" },
+    },
   },
   {
     id: "sepia",
@@ -92,6 +167,11 @@ export const THEMES: Theme[] = [
       app: "#1C1814", canvas: "#16130F", surface: "#241F1A", subtle: "#2D2721", line: "#3B342C",
       fg: "#E8DDCB", muted: "#AD9F8A", faint: "#7F735F",
       accent: "#D3A36A", accentHover: "#DDB27F", accentSoft: "#3A2E21", accentFg: "#E6BF8E", onAccent: "#1C1307",
+    },
+    posSaturation: 28,
+    hl: {
+      light: { n: "100 115 150", v: "115 130 75", a: "165 95 70", i: "138 90 43" },
+      dark: { n: "160 170 200", v: "175 190 120", a: "215 145 115", i: "211 163 106" },
     },
   },
   {
@@ -108,6 +188,11 @@ export const THEMES: Theme[] = [
       fg: "#EAEAEA", muted: "#A3A3A3", faint: "#737373",
       accent: "#E6E6E6", accentHover: "#FFFFFF", accentSoft: "#2E2E2E", accentFg: "#F0F0F0", onAccent: "#111111",
     },
+    posSaturation: 14,
+    hl: {
+      light: { n: "85 110 145", v: "95 125 100", a: "140 100 125", i: "150 120 60" },
+      dark: { n: "150 170 200", v: "155 185 160", a: "200 160 180", i: "210 180 110" },
+    },
   },
 ];
 
@@ -118,9 +203,20 @@ export interface Appearance {
   highlights: boolean;
   // How white PDF pages are shown in dark mode.
   darkPages: DarkPages;
+  // The small key to the highlight colours in the reader.
+  legend: boolean;
+  // Parts of speech switched off individually (from the colour key).
+  posOff: PosCategory[];
 }
 
-export const DEFAULT_APPEARANCE: Appearance = { theme: "cinnabar", mode: "system", highlights: true, darkPages: "dim" };
+export const DEFAULT_APPEARANCE: Appearance = {
+  theme: "cinnabar",
+  mode: "system",
+  highlights: true,
+  darkPages: "dim",
+  legend: true,
+  posOff: [],
+};
 
 // localStorage rather than the app database: it is readable synchronously
 // before the first paint (no flash of the wrong theme) and is shared by the
@@ -154,13 +250,18 @@ const kebab = (s: string) => s.replace(/[A-Z]/g, (c) => `-${c.toLowerCase()}`);
 export function applyAppearance(a: Appearance) {
   const root = document.documentElement;
   const dark = isDark(a);
-  const palette = themeById(a.theme)[dark ? "dark" : "light"];
-  for (const [key, value] of Object.entries(palette)) {
+  const theme = themeById(a.theme);
+  for (const [key, value] of Object.entries(theme[dark ? "dark" : "light"])) {
     root.style.setProperty(`--mm-${kebab(key)}`, value);
+  }
+  for (const [key, value] of Object.entries(posColours(theme, dark))) {
+    root.style.setProperty(`--hl-${key}`, value);
   }
   root.classList.toggle("dark", dark);
   root.style.colorScheme = dark ? "dark" : "light";
   root.dataset.highlights = a.highlights ? "on" : "off";
+  // A space-separated list, matched in index.css with [data-hl-off~="d"].
+  root.dataset.hlOff = a.posOff.join(" ");
   root.dataset.pages = a.darkPages;
 }
 

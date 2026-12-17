@@ -54,6 +54,8 @@ pub fn spawn(resource_dir: &Path) -> std::io::Result<Child> {
         .env("MIDGET_MANDARIN_SIDECAR_PORT", SIDECAR_PORT.to_string())
         .env("MIDGET_MANDARIN_EXIT_WITH_PARENT", "1")
         .env("MIDGET_MANDARIN_IDIOMS", idioms_path(resource_dir))
+        // The splitter re-joins word fragments that form a CC-CEDICT word.
+        .env("MIDGET_MANDARIN_CEDICT", crate::cedict::cedict_path(resource_dir))
         .spawn()
 }
 

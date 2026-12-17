@@ -13,7 +13,7 @@ pub struct CedictDb(pub Mutex<Option<Connection>>);
 
 /// Debug builds read the database straight from the repo; release builds read
 /// the copy bundled into the app's resources (tauri.conf.json → bundle.resources).
-fn cedict_path(_resource_dir: &Path) -> PathBuf {
+pub fn cedict_path(_resource_dir: &Path) -> PathBuf {
     if cfg!(debug_assertions) {
         PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../data/cedict/cedict.sqlite")
     } else {

@@ -3,7 +3,7 @@ import { getVersion } from "@tauri-apps/api/app";
 import { Check, Monitor, Moon, Sun } from "lucide-react";
 import { AiSettingsSection } from "./AiSettings";
 import { fontFamilyFor, ReadingControls, useReadingSettings } from "./ReadingSettings";
-import { isDark, THEMES, useAppearanceContext, type Theme } from "./theme";
+import { isDark, POS_CATEGORIES, THEMES, useAppearanceContext, type Theme } from "./theme";
 import { Card, PageHeader, Segmented, Toggle } from "./ui";
 
 function Section({ id, title, description, children }: { id: string; title: string; description?: string; children: ReactNode }) {
@@ -31,6 +31,7 @@ function Row({ label, hint, children }: { label: string; hint?: string; children
 // A miniature of the app drawn in the theme's own colours.
 function ThemeCard({ theme, dark, selected, onSelect }: { theme: Theme; dark: boolean; selected: boolean; onSelect: () => void }) {
   const p = theme[dark ? "dark" : "light"];
+  const hl = theme.hl[dark ? "dark" : "light"];
   return (
     <button
       onClick={onSelect}
@@ -63,15 +64,22 @@ function ThemeCard({ theme, dark, selected, onSelect }: { theme: Theme; dark: bo
         <span className="text-sm font-medium text-fg">
           {theme.name} <span className="font-zh-simplified text-muted">{theme.zh}</span>
         </span>
-        {selected && <Check size={15} className="text-accent" />}
+        <span className="flex items-center gap-1" title="Noun, verb, adjective highlight colours">
+          {[hl.n, hl.v, hl.a].map((c) => (
+            <span key={c} className="h-2.5 w-2.5 rounded-full" style={{ background: `rgb(${c} / 0.6)` }} />
+          ))}
+          {selected && <Check size={15} className="ml-1 text-accent" />}
+        </span>
       </div>
     </button>
   );
 }
 
+// A sentence that uses every part of speech the reader colours.
 const PREVIEW: [string, string][] = [
-  ["我们", ""], ["研究", "hl-v"], ["了", ""], ["线粒体", "hl-n"], ["在", ""], ["细胞", "hl-n"], ["中", ""], ["的", ""],
-  ["重要", "hl-a"], ["作用", "hl-n"], ["，", ""], ["可谓", ""], ["一举两得", "hl-i"], ["。", ""],
+  ["我们", "hl-r"], ["在", "hl-p"], ["三", "hl-m"], ["个", "hl-m"], ["细胞", "hl-n"], ["中", "hl-n"], ["研究", "hl-v"],
+  ["了", "hl-u"], ["线粒体", "hl-n"], ["的", "hl-u"], ["重要", "hl-a"], ["作用", "hl-n"], ["，", ""], ["而且", "hl-c"],
+  ["结果", "hl-n"], ["非常", "hl-d"], ["清楚", "hl-a"], ["，", ""], ["可谓", ""], ["一举两得", "hl-i"], ["。", ""],
 ];
 
 export function Settings() {
@@ -119,9 +127,46 @@ export function Settings() {
                 ]}
               />
             </Row>
-            <Row label="Highlight word types" hint="Faint tints for nouns, verbs and adjectives while reading.">
-              <Toggle label="Highlight word types" checked={appearance.highlights} onChange={(highlights) => update({ highlights })} />
+            <Row label="Highlight parts of speech" hint="Faint tints for nouns, verbs, particles and more while reading. Also the highlighter button in the reader.">
+              <Toggle label="Highlight parts of speech" checked={appearance.highlights} onChange={(highlights) => update({ highlights })} />
             </Row>
+            {appearance.highlights && (
+              <div className="py-3">
+                <div className="text-sm font-medium text-fg">Parts of speech to colour</div>
+                <div className="mt-2 flex flex-wrap gap-1.5">
+                  {POS_CATEGORIES.map((c) => {
+                    const on = !appearance.posOff.includes(c.id);
+                    return (
+                      <button
+                        key={c.id}
+                        role="switch"
+                        aria-checked={on}
+                        onClick={() =>
+                          update({
+                            posOff: on ? [...appearance.posOff, c.id] : appearance.posOff.filter((x) => x !== c.id),
+                          })
+                        }
+                        className={`flex items-center gap-1.5 rounded-full border px-2.5 py-1 text-xs transition-colors ${
+                          on ? "border-line bg-surface text-fg" : "border-dashed border-line text-faint line-through"
+                        }`}
+                      >
+                        {c.id === "i" ? (
+                          <span className={`font-zh-simplified text-[10px] ${on ? "hl-i" : ""}`}>成</span>
+                        ) : (
+                          <span className={`h-2.5 w-2.5 rounded-full ${on ? `sw-${c.id}` : "bg-line"}`} />
+                        )}
+                        {c.label}
+                      </button>
+                    );
+                  })}
+                </div>
+              </div>
+            )}
+            {appearance.highlights && (
+              <Row label="Show colour key" hint="A legend in the corner of the reader; click a part of speech there to switch its colour on or off.">
+                <Toggle label="Show colour key" checked={appearance.legend} onChange={(legend) => update({ legend })} />
+              </Row>
+            )}
           </div>
         </Section>
 

@@ -30,31 +30,26 @@
   --font-display: "Source Serif 4 Variable", "Noto Serif SC", "Noto Serif TC", Georgia, serif;
 }
 
-/* Status colours and reader highlights don't vary by theme, only by mode.
-   Highlights are "r g b" triples so each use picks its own opacity. */
+/* Status colours vary by mode only. Highlight colours ("r g b" triples,
+   --hl-n/v/a/i) are set per theme by theme.ts; these are their opacities,
+   kept low so the text stays the focus. */
 :root {
   --mm-danger: #b42318;
   --mm-danger-soft: #fde8e6;
   --mm-success: #2f7d4f;
   --mm-success-soft: #e1f2e7;
-  --hl-n: 14 165 233;
-  --hl-v: 16 185 129;
-  --hl-a: 217 70 239;
-  --hl-i: 217 119 6;
-  --hl-alpha: 0.14;
-  --hl-overlay-alpha: 0.28;
+  --hl-alpha: 0.1;
+  --hl-overlay-alpha: 0.2;
+  --hl-underline-alpha: 0.75;
 }
 :root.dark {
   --mm-danger: #f0857a;
   --mm-danger-soft: #3a1f1c;
   --mm-success: #6cc793;
   --mm-success-soft: #1b3325;
-  --hl-n: 56 189 248;
-  --hl-v: 52 211 153;
-  --hl-a: 232 121 249;
-  --hl-i: 251 191 36;
-  --hl-alpha: 0.2;
-  --hl-overlay-alpha: 0.32;
+  --hl-alpha: 0.14;
+  --hl-overlay-alpha: 0.24;
+  --hl-underline-alpha: 0.8;
 }
 
 @layer base {
@@ -85,25 +80,65 @@
   }
 }
 
-/* Reader word highlights (Reader.tsx). Reflow tints the text itself; the
-   page overlay sits on the rendered page image, so it needs more opacity. */
+/* Reader word highlights (Reader.tsx), one class per part of speech (see
+   POS_CATEGORIES in theme.ts). Reflow tints the text itself (hl-*); the page
+   overlay sits on the rendered page image, so it needs more opacity (ov-*).
+   sw-* are the colour key's swatches. */
 .hl-n { background: rgb(var(--hl-n) / var(--hl-alpha)); }
 .hl-v { background: rgb(var(--hl-v) / var(--hl-alpha)); }
 .hl-a { background: rgb(var(--hl-a) / var(--hl-alpha)); }
+.hl-d { background: rgb(var(--hl-d) / var(--hl-alpha)); }
+.hl-r { background: rgb(var(--hl-r) / var(--hl-alpha)); }
+.hl-m { background: rgb(var(--hl-m) / var(--hl-alpha)); }
+.hl-p { background: rgb(var(--hl-p) / var(--hl-alpha)); }
+.hl-c { background: rgb(var(--hl-c) / var(--hl-alpha)); }
+.hl-u { background: rgb(var(--hl-u) / var(--hl-alpha)); }
 .ov-n { background: rgb(var(--hl-n) / var(--hl-overlay-alpha)); }
 .ov-v { background: rgb(var(--hl-v) / var(--hl-overlay-alpha)); }
 .ov-a { background: rgb(var(--hl-a) / var(--hl-overlay-alpha)); }
+.ov-d { background: rgb(var(--hl-d) / var(--hl-overlay-alpha)); }
+.ov-r { background: rgb(var(--hl-r) / var(--hl-overlay-alpha)); }
+.ov-m { background: rgb(var(--hl-m) / var(--hl-overlay-alpha)); }
+.ov-p { background: rgb(var(--hl-p) / var(--hl-overlay-alpha)); }
+.ov-c { background: rgb(var(--hl-c) / var(--hl-overlay-alpha)); }
+.ov-u { background: rgb(var(--hl-u) / var(--hl-overlay-alpha)); }
+.sw-n { background: rgb(var(--hl-n) / 0.55); }
+.sw-v { background: rgb(var(--hl-v) / 0.55); }
+.sw-a { background: rgb(var(--hl-a) / 0.55); }
+.sw-d { background: rgb(var(--hl-d) / 0.55); }
+.sw-r { background: rgb(var(--hl-r) / 0.55); }
+.sw-m { background: rgb(var(--hl-m) / 0.55); }
+.sw-p { background: rgb(var(--hl-p) / 0.55); }
+.sw-c { background: rgb(var(--hl-c) / 0.55); }
+.sw-u { background: rgb(var(--hl-u) / 0.55); }
 .hl-i {
-  text-decoration: underline dotted rgb(var(--hl-i));
+  text-decoration: underline dotted rgb(var(--hl-i) / var(--hl-underline-alpha));
   text-decoration-thickness: 2px;
   text-underline-offset: 4px;
 }
-.ov-i { border-bottom: 2px dotted rgb(var(--hl-i)); }
-:root[data-highlights="off"] :is(.hl-n, .hl-v, .hl-a, .ov-n, .ov-v, .ov-a) {
+.ov-i { border-bottom: 2px dotted rgb(var(--hl-i) / var(--hl-underline-alpha)); }
+
+/* Switched off: everything, or single parts of speech. */
+:root[data-highlights="off"] :is(.hl-n, .ov-n, .hl-v, .ov-v, .hl-a, .ov-a, .hl-d, .ov-d, .hl-r, .ov-r, .hl-m, .ov-m, .hl-p, .ov-p, .hl-c, .ov-c, .hl-u, .ov-u) {
   background: transparent;
 }
-.word-hover:hover { background: var(--color-accent-soft); }
-.ov-hover:hover { background: rgb(var(--hl-i) / 0.3); }
+:root[data-highlights="off"] .hl-i { text-decoration: none; }
+:root[data-highlights="off"] .ov-i { border-bottom-color: transparent; }
+:root[data-hl-off~="n"] :is(.hl-n, .ov-n) { background: transparent; }
+:root[data-hl-off~="v"] :is(.hl-v, .ov-v) { background: transparent; }
+:root[data-hl-off~="a"] :is(.hl-a, .ov-a) { background: transparent; }
+:root[data-hl-off~="d"] :is(.hl-d, .ov-d) { background: transparent; }
+:root[data-hl-off~="r"] :is(.hl-r, .ov-r) { background: transparent; }
+:root[data-hl-off~="m"] :is(.hl-m, .ov-m) { background: transparent; }
+:root[data-hl-off~="p"] :is(.hl-p, .ov-p) { background: transparent; }
+:root[data-hl-off~="c"] :is(.hl-c, .ov-c) { background: transparent; }
+:root[data-hl-off~="u"] :is(.hl-u, .ov-u) { background: transparent; }
+:root[data-hl-off~="i"] .hl-i { text-decoration: none; }
+:root[data-hl-off~="i"] .ov-i { border-bottom-color: transparent; }
+
+/* Hover beats the switched-off rules above (same specificity, later). */
+:root[data-highlights] .word-hover:hover { background: var(--color-accent-soft); }
+:root[data-highlights] .ov-hover:hover { background: color-mix(in srgb, var(--color-accent) 25%, transparent); }
 
 /* White PDF pages in dark mode: optionally dimmed or inverted. */
 :root.dark[data-pages="dim"] .pdf-page { filter: brightness(0.82) contrast(1.05); }
