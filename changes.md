@@ -599,3 +599,16 @@ Interjections, onomatopoeia, morphemes and punctuation stay uncoloured.
     - PyMuPDF is AGPL-3.0, so a distributed build must make its source available (or use a commercial licence);
     - LTP's models are for research use only.
 - The project has no licence file of its own; the README says so rather than inventing one.
+
+## 19. Desktop and web architecture plan — 2026-12-17 (uncommitted)
+
+**Goal:** record the plan for shipping the app as both a desktop app and a web app without the two drifting apart.
+
+### Changes
+- **`docs/desktop-and-web.md`** (new): the plan. It covers:
+  - how the code stands today;
+  - the architecture: one bridge file for the interface, one engine crate, one command list generating both shells, the same sidecar, bundled fonts;
+  - how parity is enforced;
+  - the order of work;
+  - decisions still open: who the web version is for, LTP licensing, PyMuPDF licensing.
+- No code changed.
