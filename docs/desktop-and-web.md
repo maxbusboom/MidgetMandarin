@@ -1,6 +1,6 @@
 # Desktop and web: one app, two shells
 
-**Status:** plan only. Nothing here is built yet.
+**Status:** phase 1 done (2026-12-23). Phases 2 to 6 are not started.
 **Date:** 2026-12-17
 
 The goal is a desktop app and a web app that never drift apart in features, looks or quality. The plan is one interface and one engine, wrapped by two thin shells. Parity should come from how the code is laid out, not from remembering to change both versions.

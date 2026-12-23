@@ -1,6 +1,5 @@
 import { createContext, useContext, useEffect, useState } from "react";
-import { emit, listen } from "@tauri-apps/api/event";
-import { getCurrentWindow } from "@tauri-apps/api/window";
+import { platform } from "./platform";
 
 // Every colour in the UI comes from these tokens (see index.css, which maps
 // them to Tailwind classes such as bg-surface / text-muted / bg-accent).
@@ -297,8 +296,8 @@ export function applyAppearance(a: Appearance) {
 // Native title bar follows the chosen mode; "system" hands it back to macOS.
 // That also drives prefers-color-scheme, so it must be cleared for "system".
 function applyWindowTheme(a: Appearance) {
-  getCurrentWindow()
-    .setTheme(a.mode === "system" ? null : a.mode)
+  platform
+    .setWindowTheme(a.mode === "system" ? null : a.mode)
     .catch(() => {});
 }
 
@@ -316,7 +315,7 @@ export function useAppearance() {
     const onSystemChange = () => applyAppearance(loadAppearance());
     media.addEventListener("change", onSystemChange);
     // Another window changed it: adopt its saved value.
-    const unlisten = listen(EVENT, () => {
+    const unsubscribe = platform.on(EVENT, () => {
       const next = loadAppearance();
       setAppearance(next);
       applyAppearance(next);
@@ -324,7 +323,7 @@ export function useAppearance() {
     });
     return () => {
       media.removeEventListener("change", onSystemChange);
-      unlisten.then((f) => f());
+      unsubscribe();
     };
   }, []);
 
@@ -334,7 +333,7 @@ export function useAppearance() {
     setAppearance(next);
     applyAppearance(next);
     applyWindowTheme(next);
-    emit(EVENT).catch(() => {});
+    platform.broadcast(EVENT).catch(() => {});
   }
 
   return { appearance, update };

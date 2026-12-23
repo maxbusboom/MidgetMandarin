@@ -5,7 +5,8 @@
   "type": "module",
   "scripts": {
     "dev": "vite",
-    "build": "tsc && vite build",
+    "check:platform": "node scripts/check-platform-imports.mjs",
+    "build": "npm run check:platform && tsc && vite build",
     "preview": "vite preview",
     "tauri": "tauri",
     "build:sidecar": "bash scripts/build-sidecar.sh",

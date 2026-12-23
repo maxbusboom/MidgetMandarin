@@ -116,6 +116,10 @@ sidecar/.venv/bin/python sidecar/tests/run_hard_cases.py -v
 # Word splitting on an independent published treebank (UD Chinese GSDSimp)
 curl -LO https://raw.githubusercontent.com/UniversalDependencies/UD_Chinese-GSDSimp/master/zh_gsdsimp-ud-test.conllu
 sidecar/.venv/bin/python sidecar/tests/ud_benchmark.py zh_gsdsimp-ud-test.conllu
+
+# Platform boundary: Tauri is only used in src/platform/, and the interface's
+# command list matches the Rust core's. `npm run build` runs this first.
+npm run check:platform
 ```
 
 Current word-splitting results:
@@ -130,6 +134,7 @@ Current word-splitting results:
 
 ```
 src/                 React interface (Reader, Library, Vocab, Settings, theme.ts)
+src/platform/        The only code that talks to Tauri (see "The platform boundary")
 src-tauri/           Rust core: commands, SQLite schema, sidecar process, AI providers
 sidecar/             Python NLP service: main.py (HTTP API), segmentation.py,
                      neural_segmenter.py, pdf_extract.py, anki_export.py, tests/
@@ -138,6 +143,16 @@ scripts/             build-dictionaries.sh, build-sidecar.sh, export_neural_mode
 changes.md           Dated log of every change, with the reasoning behind it
 PLAN.md              Original project plan and architecture notes
 ```
+
+## The platform boundary
+
+A web version is planned alongside the desktop app, sharing every screen (see [docs/desktop-and-web.md](docs/desktop-and-web.md)). To keep that possible, interface code never calls Tauri directly. It imports `platform` from `src/platform/` and uses:
+
+- `platform.call` to run an engine command;
+- `platform.on` and `platform.broadcast` for app-wide events;
+- `platform.confirm`, `platform.onFileDrop`, the window functions, `platform.setWindowTheme` and `platform.appVersion` for everything else.
+
+When you add a Rust command, register it in `src-tauri/src/lib.rs` and add its name to `Command` in `src/platform/types.ts`. The build fails if the two lists differ.
 
 ## Licences
 

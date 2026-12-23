@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useState } from "react";
-import { invoke } from "@tauri-apps/api/core";
+import { platform } from "./platform";
 import { Check } from "lucide-react";
 import { Alert, Badge } from "./ui";
 
@@ -55,7 +55,7 @@ export function SplitterSettingsSection() {
   const [error, setError] = useState("");
 
   const refresh = useCallback(() => {
-    invoke<SplitterOptions>("get_splitter_options")
+    platform.call<SplitterOptions>("get_splitter_options")
       .then(setOptions)
       .catch((e) => setError(String(e)));
   }, []);
@@ -70,7 +70,7 @@ export function SplitterSettingsSection() {
     if (!options || choice === options.choice) return;
     setError("");
     setOptions({ ...options, choice });
-    invoke("set_splitter", { choice }).catch((e) => {
+    platform.call("set_splitter", { choice }).catch((e) => {
       setError(String(e));
       refresh();
     });

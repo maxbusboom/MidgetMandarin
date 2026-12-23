@@ -1,5 +1,5 @@
 import { useEffect, useState } from "react";
-import { invoke } from "@tauri-apps/api/core";
+import { platform } from "./platform";
 import { Alert, Button, Segmented, TextInput, Toggle } from "./ui";
 
 interface AiSettings {
@@ -31,13 +31,13 @@ export function AiSettingsSection() {
   const [status, setStatus] = useState("");
 
   useEffect(() => {
-    invoke<AiSettings>("get_ai_settings")
+    platform.call<AiSettings>("get_ai_settings")
       .then(setSettings)
       .catch(() => {});
   }, []);
 
   useEffect(() => {
-    invoke<boolean>("has_api_key", { provider: settings.provider })
+    platform.call<boolean>("has_api_key", { provider: settings.provider })
       .then(setHasKey)
       .catch(() => {});
   }, [settings.provider]);
@@ -45,7 +45,7 @@ export function AiSettingsSection() {
   function update(partial: Partial<AiSettings>) {
     const next = { ...settings, ...partial };
     setSettings(next);
-    invoke("set_ai_settings", { settings: next })
+    platform.call("set_ai_settings", { settings: next })
       .then(announceChange)
       .catch((e) => setError(String(e)));
   }
@@ -57,7 +57,7 @@ export function AiSettingsSection() {
     }
     setError("");
     try {
-      await invoke("save_api_key", { provider: settings.provider, key: apiKey.trim() });
+      await platform.call("save_api_key", { provider: settings.provider, key: apiKey.trim() });
       announceChange();
       setApiKey("");
       setHasKey(true);
@@ -70,7 +70,7 @@ export function AiSettingsSection() {
   async function handleClearKey() {
     setError("");
     try {
-      await invoke("delete_api_key", { provider: settings.provider });
+      await platform.call("delete_api_key", { provider: settings.provider });
       announceChange();
       setHasKey(false);
       setStatus("API key removed.");

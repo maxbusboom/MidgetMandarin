@@ -1,5 +1,5 @@
 import { useEffect, useState, type ReactNode } from "react";
-import { getVersion } from "@tauri-apps/api/app";
+import { platform } from "./platform";
 import { Check, Monitor, Moon, Sun } from "lucide-react";
 import { AiSettingsSection } from "./AiSettings";
 import { HighlightIntensity } from "./HighlightIntensity";
@@ -133,7 +133,7 @@ export function Settings() {
   const dark = isDark(appearance);
 
   useEffect(() => {
-    getVersion().then(setVersion).catch(() => {});
+    platform.appVersion().then(setVersion).catch(() => {});
   }, []);
 
   return (

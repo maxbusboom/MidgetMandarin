@@ -612,3 +612,33 @@ Interjections, onomatopoeia, morphemes and punctuation stay uncoloured.
   - the order of work;
   - decisions still open: who the web version is for, LTP licensing, PyMuPDF licensing.
 - No code changed.
+
+## 20. Desktop and web, phase 1: the platform boundary — 2026-12-23 (committed in "Route all Tauri access through src/platform")
+
+**Goal:** phase 1 of `docs/desktop-and-web.md`. Every screen reaches Tauri through one folder, so a web version can later supply the same interface without touching any screen. Desktop behaviour is unchanged.
+
+### Changes
+- **`src/platform/`** (new):
+  - `types.ts`: the `Platform` interface, described by what the app needs, not by what Tauri offers:
+    - `call` runs an engine command;
+    - `on` and `broadcast` handle app-wide events;
+    - `confirm` and `onFileDrop`;
+    - `windowExists`, `focusWindow` and `openWindow` for the detached dictionary and chat windows;
+    - `setWindowTheme` and `appVersion`.
+  - `types.ts` also lists every engine command as a `Command` type, so a mistyped command name fails the type check.
+  - `tauri.ts`: the desktop implementation. `on` and `onFileDrop` return a plain unsubscribe function instead of Tauri's promise of one, which removes the `unlisten.then((f) => f())` boilerplate from every screen.
+  - `index.ts`: exports `platform`. A web version will be chosen here later.
+- **14 interface files** now import `platform` instead of `@tauri-apps/*`:
+  - App, AiSettings, ChatPanel, DictionaryWindow, Library, Reader, ReadingSettings, Settings, SplitterSettings, Vocab, WordLookup, WordPopup and theme.
+  - Event handlers now receive the payload directly instead of Tauri's event wrapper.
+- **`scripts/check-platform-imports.mjs`** (new), run as `npm run check:platform` and at the start of `npm run build`. It fails the build:
+  - if any file outside `src/platform/` imports `@tauri-apps/*` or uses Tauri's `__TAURI…__` globals;
+  - if the `Command` list differs from the commands registered in `src-tauri/src/lib.rs`.
+  - Both failures were tried deliberately and caught.
+- **`src-tauri/src/lib.rs`:** removed `greet`, the unused "Hello from Rust" example left over from the Tauri template. The new check found it. `sidecar_health` was also unused but is kept, and is now listed in `Command`, since a web server will need the same health check.
+- **README:** a "The platform boundary" section, the new folder in the project layout, and the check in the tests block.
+- **`docs/desktop-and-web.md`:** status now says phase 1 is done.
+
+### Verification
+- The platform check, the TypeScript check, `npm run build` and `cargo check` all pass.
+- Not yet clicked through in the running app.

@@ -1,5 +1,5 @@
 import { useEffect, useState } from "react";
-import { listen } from "@tauri-apps/api/event";
+import { platform } from "./platform";
 import { WordLookupPanel } from "./WordLookup";
 
 interface WordSelected {
@@ -26,12 +26,7 @@ export function DictionaryWindow() {
       : null,
   );
 
-  useEffect(() => {
-    const unlisten = listen<WordSelected>("word-selected", (event) => setSelection(event.payload));
-    return () => {
-      unlisten.then((f) => f());
-    };
-  }, []);
+  useEffect(() => platform.on<WordSelected>("word-selected", setSelection), []);
 
   return (
     <div className="h-screen w-screen overflow-y-auto bg-surface p-4">

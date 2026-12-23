@@ -19,11 +19,6 @@ use tauri::Manager;
 pub struct AppDb(pub Mutex<Connection>);
 
 #[tauri::command]
-fn greet(name: &str) -> String {
-    format!("Hello, {}! You've been greeted from Rust!", name)
-}
-
-#[tauri::command]
 async fn sidecar_health() -> Result<serde_json::Value, String> {
     sidecar::health_check().await
 }
@@ -50,7 +45,6 @@ pub fn run() {
             Ok(())
         })
         .invoke_handler(tauri::generate_handler![
-            greet,
             sidecar_health,
             library::import_pdf,
             library::import_pdf_paths,

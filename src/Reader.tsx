@@ -1,7 +1,5 @@
 import { useEffect, useRef, useState } from "react";
-import { invoke } from "@tauri-apps/api/core";
-import { emit, listen } from "@tauri-apps/api/event";
-import { WebviewWindow } from "@tauri-apps/api/webviewWindow";
+import { platform } from "./platform";
 import { HighlightIntensity } from "./HighlightIntensity";
 import { WordPopup } from "./WordPopup";
 import { ChatPanel } from "./ChatPanel";
@@ -254,7 +252,7 @@ function PageSlot({
   useEffect(() => {
     if (!shouldLoad || loadedVersion === splitVersion) return;
     setLoadedVersion(splitVersion);
-    invoke<PageImage>("get_page_image", { id, pageNumber })
+    platform.call<PageImage>("get_page_image", { id, pageNumber })
       .then(setPage)
       .catch((e) => setError(String(e)));
   }, [shouldLoad, loadedVersion, splitVersion, id, pageNumber]);
@@ -452,7 +450,7 @@ export function Reader({ id, onBack }: { id: number; onBack: () => void }) {
   const [aiSplitError, setAiSplitError] = useState("");
 
   useEffect(() => {
-    invoke<DocumentText>("get_document", { id })
+    platform.call<DocumentText>("get_document", { id })
       .then((d) => {
         setDoc(d);
         if (splitVersion === 0) setCharSet(d.character_set);
@@ -463,22 +461,22 @@ export function Reader({ id, onBack }: { id: number; onBack: () => void }) {
   }, [id, splitVersion]);
 
   useEffect(() => {
-    const unlisteners = [
-      listen("splitter-changed", () => {
+    const unsubscribers = [
+      platform.on("splitter-changed", () => {
         setAiSplitError("");
         setSplitVersion((v) => v + 1);
       }),
-      listen<{ doc_id: number; done: number; total: number }>("ai-split-progress", (e) => {
-        if (e.payload.doc_id === id) setAiSplit({ done: e.payload.done, total: e.payload.total });
+      platform.on<{ doc_id: number; done: number; total: number }>("ai-split-progress", (p) => {
+        if (p.doc_id === id) setAiSplit({ done: p.done, total: p.total });
       }),
-      listen<{ doc_id: number; failed: number; error: string | null }>("ai-split-finished", (e) => {
-        if (e.payload.doc_id !== id) return;
+      platform.on<{ doc_id: number; failed: number; error: string | null }>("ai-split-finished", (p) => {
+        if (p.doc_id !== id) return;
         setAiSplit(null);
-        if (e.payload.error) setAiSplitError(e.payload.error);
+        if (p.error) setAiSplitError(p.error);
         setSplitVersion((v) => v + 1);
       }),
     ];
-    return () => unlisteners.forEach((u) => u.then((f) => f()));
+    return () => unsubscribers.forEach((unsubscribe) => unsubscribe());
   }, [id]);
 
   // If the dictionary has been detached into its own window (Phase 6),
@@ -490,21 +488,17 @@ export function Reader({ id, onBack }: { id: number; onBack: () => void }) {
     context?: string,
     offset?: number,
   ) {
-    const dictWindow = await WebviewWindow.getByLabel("dictionary");
-    if (dictWindow) {
-      await emit("word-selected", { word, context: context ?? null, offset: offset ?? null, sourceDocId: id });
-      await dictWindow.setFocus();
+    if (await platform.windowExists("dictionary")) {
+      await platform.broadcast("word-selected", { word, context: context ?? null, offset: offset ?? null, sourceDocId: id });
+      await platform.focusWindow("dictionary");
       return;
     }
     setPopup({ word, position, context, offset });
   }
 
   async function handleDetachChat() {
-    const existing = await WebviewWindow.getByLabel("chat");
-    if (existing) {
-      await existing.setFocus();
-    } else {
-      new WebviewWindow("chat", {
+    if (!(await platform.focusWindow("chat"))) {
+      await platform.openWindow("chat", {
         url: `/?panel=chat&docId=${id}`,
         title: doc ? `Chat — ${doc.title}` : "Chat",
         width: 420,

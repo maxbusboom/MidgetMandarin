@@ -1,5 +1,5 @@
 import { useEffect, useState } from "react";
-import { invoke } from "@tauri-apps/api/core";
+import { platform } from "./platform";
 import { Minus, Plus } from "lucide-react";
 import { IconButton, Segmented } from "./ui";
 
@@ -33,7 +33,7 @@ export function useReadingSettings() {
   const [settings, setSettings] = useState<ReadingSettings>(DEFAULT_SETTINGS);
 
   useEffect(() => {
-    invoke<ReadingSettings>("get_reading_settings")
+    platform.call<ReadingSettings>("get_reading_settings")
       .then(setSettings)
       .catch(() => {});
   }, []);
@@ -41,7 +41,7 @@ export function useReadingSettings() {
   function update(partial: Partial<ReadingSettings>) {
     setSettings((prev) => {
       const next = { ...prev, ...partial };
-      invoke("set_reading_settings", { settings: next }).catch(() => {});
+      platform.call("set_reading_settings", { settings: next }).catch(() => {});
       return next;
     });
   }

@@ -1,6 +1,5 @@
 import { useCallback, useEffect, useRef, useState } from "react";
-import { invoke } from "@tauri-apps/api/core";
-import { emit } from "@tauri-apps/api/event";
+import { platform } from "./platform";
 import { displayPinyin } from "./pinyin";
 
 type Source = "paper" | "user" | "cedict" | "wiktionary" | "wikidata" | "unihan";
@@ -108,7 +107,7 @@ export function WordLookupPanel({
   const load = useCallback(() => {
     const id = ++requestId.current;
     setError("");
-    invoke<LookupResult>("lookup_word", {
+    platform.call<LookupResult>("lookup_word", {
       word: query,
       context: context ?? null,
       // The offset only locates the originally clicked word in the context.
@@ -144,9 +143,9 @@ export function WordLookupPanel({
   async function toggleVocab(sense: Sense) {
     try {
       if (sense.vocab_id != null) {
-        await invoke("remove_vocab", { id: sense.vocab_id });
+        await platform.call("remove_vocab", { id: sense.vocab_id });
       } else {
-        await invoke("add_vocab", {
+        await platform.call("add_vocab", {
           simplified: sense.simplified,
           traditional: sense.traditional,
           pinyin: sense.pinyin,
@@ -156,7 +155,7 @@ export function WordLookupPanel({
       }
       // Lets any open Vocab panel / other DictionaryWindow refresh — vocab
       // membership is shared state across windows (Phase 6).
-      emit("vocab-changed");
+      platform.broadcast("vocab-changed");
       load();
     } catch (e) {
       setError(String(e));
@@ -165,7 +164,7 @@ export function WordLookupPanel({
 
   async function saveFix() {
     try {
-      await invoke("save_correction", { term: query, pinyin: fixPinyin, english: fixEnglish });
+      await platform.call("save_correction", { term: query, pinyin: fixPinyin, english: fixEnglish });
       setFixing(false);
       load();
     } catch (e) {
@@ -175,7 +174,7 @@ export function WordLookupPanel({
 
   async function deleteFix() {
     try {
-      await invoke("delete_correction", { term: query });
+      await platform.call("delete_correction", { term: query });
       load();
     } catch (e) {
       setError(String(e));
@@ -195,8 +194,8 @@ export function WordLookupPanel({
     try {
       setAiHelp(
         action === "sentence"
-          ? await invoke<string>("ai_use_in_sentence", { word: query })
-          : await invoke<string>("ai_explain_span", { span: query, context: context || query }),
+          ? await platform.call<string>("ai_use_in_sentence", { word: query })
+          : await platform.call<string>("ai_explain_span", { span: query, context: context || query }),
       );
     } catch (e) {
       setAiError(String(e));

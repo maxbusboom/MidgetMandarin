@@ -1,5 +1,5 @@
 import { useState } from "react";
-import { invoke } from "@tauri-apps/api/core";
+import { platform } from "./platform";
 import { Send, X } from "lucide-react";
 import { IconButton } from "./ui";
 
@@ -34,7 +34,7 @@ export function ChatPanel({
     setSending(true);
     setError("");
     try {
-      const reply = await invoke<string>("ai_chat", { docId, messages: next });
+      const reply = await platform.call<string>("ai_chat", { docId, messages: next });
       setMessages([...next, { role: "assistant", content: reply }]);
     } catch (e) {
       setError(String(e));

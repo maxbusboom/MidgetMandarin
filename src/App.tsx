@@ -1,6 +1,5 @@
 import { useEffect, useState } from "react";
-import { invoke } from "@tauri-apps/api/core";
-import { listen } from "@tauri-apps/api/event";
+import { platform } from "./platform";
 import { BookMarked, LibraryBig, Monitor, Moon, Settings as SettingsIcon, Sun, type LucideIcon } from "lucide-react";
 import { Library } from "./Library";
 import { Reader } from "./Reader";
@@ -56,14 +55,11 @@ function Sidebar({ section, onNavigate }: { section: Section; onNavigate: (s: Se
 
   useEffect(() => {
     const refresh = () =>
-      invoke<unknown[]>("list_vocab")
+      platform.call<unknown[]>("list_vocab")
         .then((v) => setVocabCount(v.length))
         .catch(() => {});
     refresh();
-    const unlisten = listen("vocab-changed", refresh);
-    return () => {
-      unlisten.then((f) => f());
-    };
+    return platform.on("vocab-changed", refresh);
   }, [section]);
 
   const mode = MODE_CYCLE[appearance.mode];
@@ -151,7 +147,7 @@ function App() {
   const appearance = useAppearance();
 
   // Detached chat/dictionary popouts (Phase 6) load this same bundle at a
-  // distinct URL (see Reader/WordPopup's WebviewWindow calls).
+  // distinct URL (see Reader/WordPopup's platform.openWindow calls).
   const params = new URLSearchParams(window.location.search);
   const panel = params.get("panel");
 

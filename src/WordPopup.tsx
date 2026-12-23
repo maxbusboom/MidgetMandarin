@@ -1,8 +1,7 @@
 import { useEffect } from "react";
-import { emit } from "@tauri-apps/api/event";
 import { ExternalLink, X } from "lucide-react";
 import { IconButton } from "./ui";
-import { WebviewWindow } from "@tauri-apps/api/webviewWindow";
+import { platform } from "./platform";
 import { WordLookupPanel } from "./WordLookup";
 
 export function WordPopup({
@@ -31,16 +30,15 @@ export function WordPopup({
   // current word via URL params (avoids a race with the new window's event
   // listener not being mounted yet for the very first lookup).
   async function handleDetach() {
-    const existing = await WebviewWindow.getByLabel("dictionary");
-    if (existing) {
-      await emit("word-selected", { word, context: context ?? null, offset: offset ?? null, sourceDocId });
-      await existing.setFocus();
+    if (await platform.windowExists("dictionary")) {
+      await platform.broadcast("word-selected", { word, context: context ?? null, offset: offset ?? null, sourceDocId });
+      await platform.focusWindow("dictionary");
     } else {
       const params = new URLSearchParams({ panel: "dictionary", word });
       if (context) params.set("context", context);
       if (offset != null) params.set("offset", String(offset));
       if (sourceDocId != null) params.set("docId", String(sourceDocId));
-      new WebviewWindow("dictionary", {
+      await platform.openWindow("dictionary", {
         url: `/?${params.toString()}`,
         title: "Dictionary",
         width: 380,

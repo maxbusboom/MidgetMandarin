@@ -1,7 +1,5 @@
 import { useEffect, useMemo, useRef, useState } from "react";
-import { invoke } from "@tauri-apps/api/core";
-import { getCurrentWebview } from "@tauri-apps/api/webview";
-import { confirm } from "@tauri-apps/plugin-dialog";
+import { platform } from "./platform";
 import { FilePlus2, FileText, Loader2, Trash2, Upload } from "lucide-react";
 import { Alert, Button, PageHeader, SearchInput, Segmented } from "./ui";
 
@@ -42,7 +40,7 @@ function Cover({ entry }: { entry: LibraryEntry }) {
       (items) => {
         if (!items.some((i) => i.isIntersecting)) return;
         io.disconnect();
-        invoke<string>("get_thumbnail", { id: entry.id })
+        platform.call<string>("get_thumbnail", { id: entry.id })
           .then((data) => {
             thumbnailCache.set(entry.id, data);
             setSrc(data);
@@ -128,7 +126,7 @@ export function Library({ onOpen, importRequest }: { onOpen: (id: number) => voi
 
   async function refresh() {
     try {
-      setEntries(await invoke<LibraryEntry[]>("list_library"));
+      setEntries(await platform.call<LibraryEntry[]>("list_library"));
     } catch (e) {
       setError(String(e));
     }
@@ -143,7 +141,7 @@ export function Library({ onOpen, importRequest }: { onOpen: (id: number) => voi
     setImporting(true);
     setError("");
     try {
-      await invoke("import_pdf");
+      await platform.call("import_pdf");
       await refresh();
     } catch (e) {
       // Cancelling the file picker isn't an error worth showing.
@@ -164,8 +162,7 @@ export function Library({ onOpen, importRequest }: { onOpen: (id: number) => voi
 
   // Drop PDFs anywhere on the window to import them.
   useEffect(() => {
-    const unlisten = getCurrentWebview().onDragDropEvent(async (event) => {
-      const p = event.payload;
+    return platform.onFileDrop(async (p) => {
       if (p.type === "enter" || p.type === "over") {
         setDragging(true);
       } else if (p.type === "leave") {
@@ -176,7 +173,7 @@ export function Library({ onOpen, importRequest }: { onOpen: (id: number) => voi
         setImporting(true);
         setError("");
         try {
-          const outcome = await invoke<{ imported: LibraryEntry[]; errors: string[] }>("import_pdf_paths", {
+          const outcome = await platform.call<{ imported: LibraryEntry[]; errors: string[] }>("import_pdf_paths", {
             paths: p.paths,
           });
           if (outcome.errors.length) setError(`Couldn't import ${outcome.errors.join("; ")}`);
@@ -188,24 +185,18 @@ export function Library({ onOpen, importRequest }: { onOpen: (id: number) => voi
         }
       }
     });
-    return () => {
-      unlisten.then((f) => f());
-    };
   }, []);
 
   async function handleDelete(entry: LibraryEntry, e: React.MouseEvent) {
     e.stopPropagation();
-    // Browser window.confirm() isn't reliably wired up in Tauri's WKWebView —
-    // it silently resolved truthy with no dialog shown in testing. The
-    // dialog plugin's confirm() shows a real native OS dialog instead.
-    const ok = await confirm(`Remove "${entry.title}" from your library? This cannot be undone.`, {
+    const ok = await platform.confirm(`Remove "${entry.title}" from your library? This cannot be undone.`, {
       title: "Remove from library",
       kind: "warning",
     });
     if (!ok) return;
     setError("");
     try {
-      await invoke("delete_document", { id: entry.id });
+      await platform.call("delete_document", { id: entry.id });
       thumbnailCache.delete(entry.id);
       await refresh();
     } catch (e) {

@@ -1,7 +1,5 @@
 import { useEffect, useState } from "react";
-import { invoke } from "@tauri-apps/api/core";
-import { listen } from "@tauri-apps/api/event";
-import { confirm } from "@tauri-apps/plugin-dialog";
+import { platform } from "./platform";
 import { BookMarked, Download, Trash2 } from "lucide-react";
 import { displayPinyin } from "./pinyin";
 import { Alert, Button, IconButton, PageHeader, SearchInput } from "./ui";
@@ -24,7 +22,7 @@ export function Vocab() {
 
   async function refresh() {
     try {
-      setEntries(await invoke<VocabEntry[]>("list_vocab"));
+      setEntries(await platform.call<VocabEntry[]>("list_vocab"));
     } catch (e) {
       setError(String(e));
     }
@@ -34,20 +32,17 @@ export function Vocab() {
     refresh();
     // Vocab can also be added/removed from a detached dictionary window or
     // the inline WordPopup (Phase 6) — stay live rather than going stale.
-    const unlisten = listen("vocab-changed", () => refresh());
-    return () => {
-      unlisten.then((f) => f());
-    };
+    return platform.on("vocab-changed", () => refresh());
   }, []);
 
   async function handleRemove(entry: VocabEntry) {
-    const ok = await confirm(`Remove "${entry.simplified}" from your vocabulary?`, {
+    const ok = await platform.confirm(`Remove "${entry.simplified}" from your vocabulary?`, {
       title: "Remove word",
       kind: "warning",
     });
     if (!ok) return;
     try {
-      await invoke("remove_vocab", { id: entry.id });
+      await platform.call("remove_vocab", { id: entry.id });
       await refresh();
     } catch (e) {
       setError(String(e));
@@ -59,7 +54,7 @@ export function Vocab() {
     setStatus("");
     setExporting(true);
     try {
-      const path = await invoke<string>("export_vocab_to_anki");
+      const path = await platform.call<string>("export_vocab_to_anki");
       setStatus(`Exported to ${path}`);
     } catch (e) {
       setError(String(e));
