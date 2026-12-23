@@ -581,7 +581,7 @@ Interjections, onomatopoeia, morphemes and punctuation stay uncoloured.
 - Commit 4e30991 picked up `sidecar/tests/__pycache__/*.pyc`. These are removed from git (the files stay on disk).
 - `.gitignore` now ignores every `__pycache__/` folder, not only `sidecar/__pycache__`.
 
-## 18. A real README — 2026-12-17 (uncommitted)
+## 18. A real README — 2026-12-17 (commit ba714b4)
 
 **Goal:** replace the unchanged Tauri starter-template README ("Tauri + React + Typescript … Recommended IDE Setup") with one that describes this project.
 
@@ -600,7 +600,7 @@ Interjections, onomatopoeia, morphemes and punctuation stay uncoloured.
     - LTP's models are for research use only.
 - The project has no licence file of its own; the README says so rather than inventing one.
 
-## 19. Desktop and web architecture plan — 2026-12-17 (uncommitted)
+## 19. Desktop and web architecture plan — 2026-12-17 (commit 876daac)
 
 **Goal:** record the plan for shipping the app as both a desktop app and a web app without the two drifting apart.
 
