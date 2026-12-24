@@ -55,7 +55,7 @@ function Sidebar({ section, onNavigate }: { section: Section; onNavigate: (s: Se
 
   useEffect(() => {
     const refresh = () =>
-      platform.call<unknown[]>("list_vocab")
+      platform.call("list_vocab")
         .then((v) => setVocabCount(v.length))
         .catch(() => {});
     refresh();

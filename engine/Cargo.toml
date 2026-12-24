@@ -1,0 +1,20 @@
+[package]
+name = "midget-mandarin-engine"
+version = "0.1.0"
+description = "Midget Mandarin's engine: library, dictionary, vocab, AI and word splitting, without any UI shell"
+edition = "2021"
+
+[lib]
+name = "engine"
+
+# No Tauri and no OS keychain here: those belong to the desktop shell, which
+# supplies them through the engine's Events and Secrets traits.
+[dependencies]
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+reqwest = { version = "0.12", features = ["json"] }
+rusqlite = { version = "0.32", features = ["bundled"] }
+tokio = { version = "1", features = ["time", "macros", "rt", "sync"] }
+uuid = { version = "1", features = ["v4"] }
+async-trait = "0.1"
+ts-rs = { version = "12", default-features = false, features = ["serde-compat"] }

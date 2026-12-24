@@ -1,5 +1,8 @@
 // Fails if any interface file outside src/platform/ reaches Tauri directly,
-// or if the interface's command list differs from the Rust core's.
+// or if the engine crate depends on Tauri or the OS keychain.
+//
+// That the interface and the shells agree on the commands needs no check
+// here: all three are generated from engine/src/commands.rs (phase 3).
 //
 // The desktop and web versions share every screen (docs/desktop-and-web.md).
 // That only holds while screens talk to the platform through src/platform/,
@@ -39,24 +42,31 @@ if (problems.length) {
   process.exit(1);
 }
 
-// The interface's Command list must name exactly the commands the Rust core
-// registers, so a command can't exist on one side only.
-const lib = readFileSync(join(root, "src-tauri", "src", "lib.rs"), "utf8");
-const handler = lib.match(/generate_handler!\[([\s\S]*?)\]/);
-const types = readFileSync(join(src, "platform", "types.ts"), "utf8");
-const union = types.match(/export type Command =([\s\S]*?);/);
-if (!handler || !union) {
-  console.error("Couldn't find generate_handler! in src-tauri/src/lib.rs or `type Command` in src/platform/types.ts.");
-  process.exit(1);
+// The engine crate must stay free of any shell: no Tauri, and no OS keychain
+// (the desktop shell supplies that through engine::Secrets).
+const engineProblems = [];
+const engineManifest = readFileSync(join(root, "engine", "Cargo.toml"), "utf8");
+engineManifest.split("\n").forEach((line, i) => {
+  if (/^\s*(tauri[\w-]*|keyring)\s*=/.test(line)) engineProblems.push(`engine/Cargo.toml:${i + 1}: ${line.trim()}`);
+});
+function* rustFiles(dir) {
+  for (const entry of readdirSync(dir, { withFileTypes: true })) {
+    const path = join(dir, entry.name);
+    if (entry.isDirectory()) yield* rustFiles(path);
+    else if (entry.name.endsWith(".rs")) yield path;
+  }
 }
-const rust = new Set([...handler[1].matchAll(/(?:\w+::)*(\w+)\s*(?:,|$)/g)].map((m) => m[1]));
-const ts = new Set([...union[1].matchAll(/"(\w+)"/g)].map((m) => m[1]));
-const onlyRust = [...rust].filter((c) => !ts.has(c));
-const onlyTs = [...ts].filter((c) => !rust.has(c));
-if (onlyRust.length || onlyTs.length) {
-  if (onlyRust.length) console.error(`Registered in lib.rs but missing from Command: ${onlyRust.join(", ")}`);
-  if (onlyTs.length) console.error(`In Command but not registered in lib.rs: ${onlyTs.join(", ")}`);
+for (const file of rustFiles(join(root, "engine", "src"))) {
+  readFileSync(file, "utf8")
+    .split("\n")
+    .forEach((line, i) => {
+      if (/\b(tauri|keyring)::/.test(line)) engineProblems.push(`${relative(root, file)}:${i + 1}: ${line.trim()}`);
+    });
+}
+if (engineProblems.length) {
+  console.error("The engine must not depend on Tauri or the OS keychain. Move this into src-tauri:\n");
+  for (const p of engineProblems) console.error("  " + p);
   process.exit(1);
 }
 
-console.log(`Platform OK: Tauri is only used in src/platform/, and all ${rust.size} commands match lib.rs.`);
+console.log("Platform OK: Tauri is only used in src/platform/ and src-tauri/; the engine is shell-free.");

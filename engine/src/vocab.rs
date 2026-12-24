@@ -3,11 +3,10 @@
 
 use rusqlite::Connection;
 use serde::Serialize;
-use tauri::State;
+use ts_rs::TS;
+use crate::Engine;
 
-use crate::AppDb;
-
-#[derive(Serialize)]
+#[derive(Serialize, TS)]
 pub struct VocabEntry {
     pub id: i64,
     pub simplified: String,
@@ -67,29 +66,28 @@ pub(crate) fn list_vocab_rows(conn: &Connection) -> Result<Vec<VocabEntry>, Stri
     rows.collect::<Result<Vec<_>, _>>().map_err(|e| e.to_string())
 }
 
-#[tauri::command]
-pub fn add_vocab(
-    simplified: String,
-    traditional: String,
-    pinyin: String,
-    definition: String,
-    source_doc_id: Option<i64>,
-    db: State<'_, AppDb>,
-) -> Result<VocabEntry, String> {
-    let conn = db.0.lock().unwrap();
-    add_vocab_row(&conn, &simplified, &traditional, &pinyin, &definition, source_doc_id)
-}
+impl Engine {
+    pub fn add_vocab(
+        &self,
+        simplified: String,
+        traditional: String,
+        pinyin: String,
+        definition: String,
+        source_doc_id: Option<i64>,
+    ) -> Result<VocabEntry, String> {
+        let conn = self.db.lock().unwrap();
+        add_vocab_row(&conn, &simplified, &traditional, &pinyin, &definition, source_doc_id)
+    }
 
-#[tauri::command]
-pub fn remove_vocab(id: i64, db: State<'_, AppDb>) -> Result<(), String> {
-    let conn = db.0.lock().unwrap();
-    remove_vocab_row(&conn, id)
-}
+    pub fn remove_vocab(&self, id: i64) -> Result<(), String> {
+        let conn = self.db.lock().unwrap();
+        remove_vocab_row(&conn, id)
+    }
 
-#[tauri::command]
-pub fn list_vocab(db: State<'_, AppDb>) -> Result<Vec<VocabEntry>, String> {
-    let conn = db.0.lock().unwrap();
-    list_vocab_rows(&conn)
+    pub fn list_vocab(&self) -> Result<Vec<VocabEntry>, String> {
+        let conn = self.db.lock().unwrap();
+        list_vocab_rows(&conn)
+    }
 }
 
 #[cfg(test)]

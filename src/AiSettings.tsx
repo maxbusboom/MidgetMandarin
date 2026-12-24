@@ -1,12 +1,6 @@
 import { useEffect, useState } from "react";
-import { platform } from "./platform";
+import { platform, type AiSettings } from "./platform";
 import { Alert, Button, Segmented, TextInput, Toggle } from "./ui";
-
-interface AiSettings {
-  enabled: boolean;
-  provider: "anthropic" | "openai";
-  model: string;
-}
 
 const DEFAULT_MODELS: Record<string, string> = {
   anthropic: "claude-haiku-4-5-20251001",
@@ -31,13 +25,13 @@ export function AiSettingsSection() {
   const [status, setStatus] = useState("");
 
   useEffect(() => {
-    platform.call<AiSettings>("get_ai_settings")
+    platform.call("get_ai_settings")
       .then(setSettings)
       .catch(() => {});
   }, []);
 
   useEffect(() => {
-    platform.call<boolean>("has_api_key", { provider: settings.provider })
+    platform.call("has_api_key", { provider: settings.provider })
       .then(setHasKey)
       .catch(() => {});
   }, [settings.provider]);

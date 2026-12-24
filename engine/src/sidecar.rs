@@ -1,63 +1,10 @@
-//! Spawns and talks to the Python NLP sidecar over local HTTP.
+//! Talks to the Python NLP sidecar over local HTTP.
 //!
-//! Debug builds run `sidecar/main.py` straight out of `sidecar/.venv` so
-//! sidecar edits take effect without re-freezing. Release builds run the
-//! PyInstaller-frozen sidecar (scripts/build-sidecar.sh) bundled in the app's
-//! resources, so the user doesn't need Python installed.
+//! Starting and stopping the sidecar process belongs to the shell: the
+//! desktop app runs it as a child process (src-tauri/src/sidecar_process.rs).
 
-use std::path::{Path, PathBuf};
-use std::process::{Child, Command};
-use std::sync::Mutex;
-
+/// The port the sidecar listens on, on 127.0.0.1.
 pub const SIDECAR_PORT: u16 = 7420;
-
-pub struct SidecarProcess(pub Mutex<Option<Child>>);
-
-/// The idiom list the sidecar underlines at import (data/specialist/idioms.txt,
-/// bundled as a resource in release builds).
-fn idioms_path(_resource_dir: &Path) -> PathBuf {
-    if cfg!(debug_assertions) {
-        PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../data/specialist/idioms.txt")
-    } else {
-        _resource_dir.join("idioms.txt")
-    }
-}
-
-#[cfg(debug_assertions)]
-fn command(_resource_dir: &Path) -> Command {
-    let dir = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../sidecar");
-    let python = if cfg!(windows) {
-        dir.join(".venv/Scripts/python.exe")
-    } else {
-        dir.join(".venv/bin/python")
-    };
-    let mut cmd = Command::new(python);
-    cmd.arg("main.py").current_dir(dir);
-    cmd
-}
-
-#[cfg(not(debug_assertions))]
-fn command(resource_dir: &Path) -> Command {
-    let dir = resource_dir.join("sidecar");
-    let exe = if cfg!(windows) {
-        "midget-mandarin-sidecar.exe"
-    } else {
-        "midget-mandarin-sidecar"
-    };
-    let mut cmd = Command::new(dir.join(exe));
-    cmd.current_dir(dir);
-    cmd
-}
-
-pub fn spawn(resource_dir: &Path) -> std::io::Result<Child> {
-    command(resource_dir)
-        .env("MIDGET_MANDARIN_SIDECAR_PORT", SIDECAR_PORT.to_string())
-        .env("MIDGET_MANDARIN_EXIT_WITH_PARENT", "1")
-        .env("MIDGET_MANDARIN_IDIOMS", idioms_path(resource_dir))
-        // The splitter re-joins word fragments that form a CC-CEDICT word.
-        .env("MIDGET_MANDARIN_CEDICT", crate::cedict::cedict_path(resource_dir))
-        .spawn()
-}
 
 async fn post_json(endpoint: &str, body: serde_json::Value) -> Result<serde_json::Value, String> {
     let url = format!("http://127.0.0.1:{SIDECAR_PORT}{endpoint}");

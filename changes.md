@@ -642,3 +642,128 @@ Interjections, onomatopoeia, morphemes and punctuation stay uncoloured.
 ### Verification
 - The platform check, the TypeScript check, `npm run build` and `cargo check` all pass.
 - Not yet clicked through in the running app.
+
+## 21. Desktop and web, phase 2: the engine crate — 2026-12-23 (committed in "Move the core into an engine crate and generate commands from one list")
+
+**Goal:** phase 2 of `docs/desktop-and-web.md`. Everything the app does moves into a Rust library with no Tauri dependency, so a web server can later wrap the same engine. The desktop app behaves as before.
+
+### Layout
+- **`Cargo.toml`** (new, repository root): a Cargo workspace with two members.
+  - The build output and `Cargo.lock` now live at the root. The release app is now at `target/release/bundle/macos/`.
+  - The lockfile was moved, not regenerated, so every dependency version is unchanged.
+- **`engine/`** (new crate, `midget-mandarin-engine`, used as `engine`):
+  - The 12 modules moved here with `git mv`, so their history follows them: ai, anki, cedict, db, glossary, library, lookup, settings, sidecar, specialist, splitter, vocab.
+  - `migrations/schema.sql` moved with them.
+  - Its dependencies are the old ones minus Tauri, the dialog plugin and keyring.
+- **`src-tauri/`** is now only the desktop shell:
+  - `lib.rs`: setup and the command list;
+  - `commands.rs`: the 27 commands, each a thin wrapper with the same name and arguments as before, so the interface is untouched;
+  - `keychain.rs`, `resources.rs` and `sidecar_process.rs`.
+
+### How the engine meets the platform
+- **`Engine`** (`engine/src/lib.rs`) owns the app database and both dictionaries. Each command is a public method, written next to its logic in an `impl Engine` block in its module.
+- **Two traits the shell supplies:**
+  - `Events`, for app-wide events. The desktop sends a Tauri event to every window.
+  - `Secrets`, for API keys. The desktop uses the macOS keychain, under the same service and account names as before, so keys you've already saved still work.
+- **`EngineConfig`** says where data and dictionaries live. Debug builds still read the dictionaries from the repository, and release builds from the app bundle. That choice is now made in the shell's `resources.rs`.
+- **Moved out of the engine into the shell:**
+  - The PDF picker and the Anki save dialog. The engine takes a path. It gained `check_vocab_exportable`, so an empty vocab list still shows its message without opening a save dialog.
+  - Starting and stopping the sidecar process. The engine keeps only the HTTP client.
+- **The AI splitter's background job** now holds the engine and uses `tokio::spawn`, instead of a Tauri app handle and Tauri's runtime.
+
+### Checks
+- `scripts/check-platform-imports.mjs` now also fails if `engine/Cargo.toml` lists Tauri or keyring, or if engine code uses `tauri::` or `keyring::`. A deliberate violation was caught.
+- New test `engine_runs_with_injected_platform`: it opens a real engine with in-memory secrets and recorded events. It then checks vocab, keys, the splitter-changed event and the message for a missing dictionary.
+
+### Docs
+- **README:** the "How it works" table, the release path, `cargo test --workspace` from the root, the project layout, and how to add a command in the new layout.
+- **`.vscode/launch.json`:** points at the new debug binary path.
+- Two comments now point at `engine/src/lookup.rs`.
+- **`docs/desktop-and-web.md`:** status now says phases 1 and 2 are done.
+
+### Verification
+- `cargo test --workspace`: 31 passed. That is the 30 existing tests, now in the engine, plus the new one, with the sidecar running.
+- `cargo check` passes with no warnings in debug and release mode. The platform check and the TypeScript check pass.
+- `tauri build --bundles app` produced the app at the new path, with the sidecar, dictionaries and idiom list bundled, at the same size of about 406 MB.
+- The running development app rebuilt itself from the new layout and started its sidecar, which answered its health check.
+- Not yet clicked through.
+- The old `src-tauri/target` folder, about 11 GB of build output, is no longer used. It is git-ignored and was left in place.
+
+## 22. Never freeze the app on the keychain — 2026-12-23 (committed in "Move the core into an engine crate and generate commands from one list")
+
+**Goal:** after entry 21, macOS asked "Midget Mandarin wants to use your confidential information stored in com.midgetmandarin.app in your keychain", and the app froze until the user answered, so Settings couldn't be reached. macOS ties a keychain item to the exact program that saved it. The development build moved and was rebuilt, so macOS asked again, and it will ask again after every Rust rebuild in development. The prompt itself is expected. The freeze was a bug that existed before entry 21. The fix makes sure the app never waits on the keychain.
+
+### Causes
+- `has_api_key`, `save_api_key` and `delete_api_key` were plain (non-async) Tauri commands. Tauri runs those on the main thread, so while the keychain waited for an answer, every window was stuck.
+- The splitter settings (`ai_status`) and AI splitting on document open (`ai_config`) read the keychain while holding the database lock. Every other request queued behind the prompt.
+
+### Changes
+- **The engine reads secrets on a background thread, never under a lock, and remembers the answer for the session** (`Engine::secret`, `set_secret`, `delete_secret` in `engine/src/lib.rs`):
+  - Reads run in `tokio::task::spawn_blocking`.
+  - The cache sits behind an async lock, so a second request for the same key waits for the first prompt instead of opening another, without tying up a thread.
+  - Saving or deleting a key updates the cache.
+  - A failed read, such as a refused prompt, isn't remembered, so the next request asks again.
+- **`ai_status` and `ai_config`** are now engine methods. They read settings under the database lock, release it, and only then read the key. `get_document` and `get_splitter_options` were reordered to match.
+- **The API key methods are async.**
+- **All 27 Tauri commands are now `async`**, so none runs on the main thread. A command waiting on anything now waits off the main thread, and the windows stay responsive.
+- **The `Secrets` trait's documentation** says calls may block and how the engine handles that.
+
+### Tests
+- New `keychain_prompt_blocks_nothing_else` uses a fake keychain that hangs like an unanswered prompt. While the prompt is open, vocab and settings still answer at once. Two simultaneous key requests cause exactly one keychain read.
+- `engine_runs_with_injected_platform` updated for the async key methods.
+- `cargo test --workspace`: 32 passed. The first run lost the two sidecar tests to the development app restarting its sidecar mid-test. The rerun after it came back passed.
+- `cargo check` in debug and release mode: no warnings. The platform check passes.
+
+### Not changed
+- Development builds still use the keychain, so the prompt still appears after a Rust rebuild. Click "Always Allow". Now it no longer blocks the app. A development-only file store would avoid the prompt but keep the key unencrypted on disk. It was offered and not chosen.
+
+## 23. Desktop and web, phase 3: one command list generates everything — 2026-12-23 (committed in "Move the core into an engine crate and generate commands from one list")
+
+**Goal:** phase 3 of `docs/desktop-and-web.md`. Commands are listed once. The desktop's handlers, a web server's routing table and the interface's TypeScript types are all generated from that list, so they can't drift apart.
+
+### The list
+- **`engine/src/commands.rs`** (new): `for_each_command!` holds every command once, with its arguments and result.
+  - **`engine` section:** 25 commands that are one `Engine` method each, marked `sync` or `async`.
+  - **`shell` section:** `import_pdf` and `export_vocab_to_anki`, which need the platform's file dialogs. Each shell writes these itself, and a shell that leaves one out doesn't compile.
+- **Built from the list:**
+  - **`Engine::dispatch(command, args)`**: the routing table a web server will use. It takes JSON with camelCase argument names, as the interface sends them, and returns JSON. It accepts no-argument calls sent as `null`, and left-out optional arguments. It rejects unknown commands, bad arguments, and shell commands.
+  - **`COMMAND_NAMES`**.
+- **A command listed but not implemented fails to compile**, naming the missing method. This was tried with a made-up `archive_document`.
+
+### The desktop shell
+- **`src-tauri/src/commands.rs`** now generates its 25 engine wrappers from the list. Only the two dialog commands are written by hand.
+- **`lib.rs`** registers `commands::handler()`, which is also generated, in place of the hand-kept list of 27.
+- **The handler and the dialog commands are generic over Tauri's runtime**, so tests can use Tauri's mock runtime.
+
+### TypeScript
+- **ts-rs 12** (new engine dependency) derives `TS` on the engine's result structs.
+- **Configured so 64-bit integers become `number`**, matching the JSON that arrives in JavaScript.
+- **Where the interface knew more than Rust, the Rust fields now say it:** the dictionary `source` names, `character_set`, the splitter `choice`, `font_family`, the AI `provider` and the chat `role`.
+- **Two values the engine passes through unread are `unknown`:** `DocumentText.content_blocks` and the page image.
+- **`engine/src/typescript.rs`** and the `export-ts` binary (`npm run gen:types`) write `src/platform/generated.ts`. It contains the structs, one field per line with their doc comments, plus `CommandArgs`, `CommandResults` and `Command`.
+  - The file is only rewritten when it changes.
+  - `npm run build` regenerates it first.
+  - The test `generated_typescript_is_current` fails if the checked-in copy is stale.
+
+### Interface
+- **`platform.call` is typed by command:** `call<C extends Command>(command, ...args)` returns `Promise<CommandResults[C]>`. Arguments are required when the command has a required one, and optional otherwise.
+- **All hand-written result annotations are gone from the call sites**, and so are the 11 hand-written copies of engine types, replaced by imports from `./platform`. That covers AiSettings, ChatMessage, LibraryEntry, ReadingSettings, SplitterOptions, VocabEntry, Sense, Piece, LookupResult and DocumentText.
+- **The Reader keeps its own, more detailed types for the pass-through data** (`ReaderDocument` and `PageImage`). It now casts to them explicitly, with a comment saying where the shapes come from.
+- **Every generated type matched its hand-written copy.** No call site needed changing beyond dropping its annotation.
+- **A scratch file checked that the types catch mistakes.** They reject a snake_case argument (`page_number`), a missing required argument, a misspelled command and a wrong result type. They accept a no-argument call and left-out optional arguments.
+
+### Checks and docs
+- **`scripts/check-platform-imports.mjs`** no longer compares a command list against `lib.rs`. That agreement is now guaranteed by generation. The Tauri-import and shell-free-engine checks remain.
+- **`package.json`:** new `gen:types` script, run at the start of `build`.
+- **README:** the "add a command" steps are rewritten.
+- **`docs/desktop-and-web.md`:** status now says phases 1 to 3 are done.
+
+### Tests
+- **`dispatch_routes_json_requests` and `command_names_are_unique`.** The camelCase test relies on the vocab table's foreign key: `sourceDocId: 999` must be refused, because document 999 doesn't exist. That proves the argument arrived. The snake_case spelling is ignored.
+- **`generated_commands_answer_the_interface`** (src-tauri) drives the generated Tauri commands through Tauri's IPC with its mock runtime. It covers vocab add, list and remove, the same camelCase foreign-key check, a settings object round trip, and engine errors coming back as errors.
+- **`camel_case_matches_tauri` and `generated_typescript_is_current`.**
+- **Results:**
+  - `cargo test --workspace`: 37 passed, 36 in the engine and 1 in the desktop shell.
+  - `cargo check` in release mode: no warnings.
+  - `npm run build`, including generation and the type check, passes.
+- **Not yet clicked through.** The running development app rebuilt itself with these changes and started its sidecar.

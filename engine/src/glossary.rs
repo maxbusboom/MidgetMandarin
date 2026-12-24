@@ -9,9 +9,7 @@
 
 use rusqlite::{params, Connection, OptionalExtension};
 use serde::Deserialize;
-use tauri::State;
-
-use crate::AppDb;
+use crate::Engine;
 
 pub fn paper_term(conn: &Connection, doc_id: i64, term: &str) -> rusqlite::Result<Option<String>> {
     conn.prepare_cached("SELECT english FROM paper_glossary WHERE document_id = ?1 AND term = ?2")?
@@ -75,23 +73,23 @@ fn save_correction_row(conn: &Connection, term: &str, pinyin: &str, english: &st
     Ok(())
 }
 
-#[tauri::command]
-pub fn save_correction(term: String, pinyin: String, english: String, db: State<'_, AppDb>) -> Result<(), String> {
-    let term = term.trim();
-    let english = english.trim();
-    if term.is_empty() || english.is_empty() {
-        return Err("A correction needs both the word and its English.".into());
+impl Engine {
+    pub fn save_correction(&self, term: String, pinyin: String, english: String) -> Result<(), String> {
+        let term = term.trim();
+        let english = english.trim();
+        if term.is_empty() || english.is_empty() {
+            return Err("A correction needs both the word and its English.".into());
+        }
+        let conn = self.db.lock().unwrap();
+        save_correction_row(&conn, term, pinyin.trim(), english).map_err(|e| e.to_string())
     }
-    let conn = db.0.lock().unwrap();
-    save_correction_row(&conn, term, pinyin.trim(), english).map_err(|e| e.to_string())
-}
 
-#[tauri::command]
-pub fn delete_correction(term: String, db: State<'_, AppDb>) -> Result<(), String> {
-    let conn = db.0.lock().unwrap();
-    conn.execute("DELETE FROM user_glossary WHERE term = ?1", [term.trim()])
-        .map_err(|e| e.to_string())?;
-    Ok(())
+    pub fn delete_correction(&self, term: String) -> Result<(), String> {
+        let conn = self.db.lock().unwrap();
+        conn.execute("DELETE FROM user_glossary WHERE term = ?1", [term.trim()])
+            .map_err(|e| e.to_string())?;
+        Ok(())
+    }
 }
 
 #[cfg(test)]

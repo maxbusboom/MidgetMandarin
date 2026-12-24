@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState } from "react";
-import { platform } from "./platform";
+import { platform, type DocumentText } from "./platform";
 import { HighlightIntensity } from "./HighlightIntensity";
 import { WordPopup } from "./WordPopup";
 import { ChatPanel } from "./ChatPanel";
@@ -89,14 +89,9 @@ type ContentItem =
   | { type: "text"; tokens: Token[] }
   | { type: "image"; data: string; ext: string; width: number; height: number };
 
-interface DocumentText {
-  title: string;
-  character_set: "simplified" | "traditional";
-  page_count: number | null;
-  extracted_text: string;
-  content_blocks: ContentItem[][] | null;
-  ai_split_pending: number;
-}
+// The engine passes the sidecar's content blocks through without reading them
+// (`unknown` in DocumentText). Their shape is sidecar/pdf_extract.py's.
+type ReaderDocument = Omit<DocumentText, "content_blocks"> & { content_blocks: ContentItem[][] | null };
 
 interface WordBox {
   text: string;
@@ -107,6 +102,7 @@ interface WordBox {
   y1: number;
 }
 
+// The sidecar's /page response, passed through by the engine as `unknown`.
 interface PageImage {
   image_data: string;
   width: number;
@@ -252,8 +248,8 @@ function PageSlot({
   useEffect(() => {
     if (!shouldLoad || loadedVersion === splitVersion) return;
     setLoadedVersion(splitVersion);
-    platform.call<PageImage>("get_page_image", { id, pageNumber })
-      .then(setPage)
+    platform.call("get_page_image", { id, pageNumber })
+      .then((p) => setPage(p as PageImage))
       .catch((e) => setError(String(e)));
   }, [shouldLoad, loadedVersion, splitVersion, id, pageNumber]);
 
@@ -427,7 +423,7 @@ function OriginalPages({
 }
 
 export function Reader({ id, onBack }: { id: number; onBack: () => void }) {
-  const [doc, setDoc] = useState<DocumentText | null>(null);
+  const [doc, setDoc] = useState<ReaderDocument | null>(null);
   const [charSet, setCharSet] = useState<"simplified" | "traditional">("simplified");
   const [view, setView] = useState<"reflow" | "pages">("pages");
   const [error, setError] = useState("");
@@ -450,9 +446,9 @@ export function Reader({ id, onBack }: { id: number; onBack: () => void }) {
   const [aiSplitError, setAiSplitError] = useState("");
 
   useEffect(() => {
-    platform.call<DocumentText>("get_document", { id })
+    platform.call("get_document", { id })
       .then((d) => {
-        setDoc(d);
+        setDoc(d as ReaderDocument);
         if (splitVersion === 0) setCharSet(d.character_set);
         setAiSplit(d.ai_split_pending > 0 ? { done: 0, total: d.ai_split_pending } : null);
       })

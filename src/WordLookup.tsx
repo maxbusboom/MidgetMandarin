@@ -1,37 +1,8 @@
 import { useCallback, useEffect, useRef, useState } from "react";
-import { platform } from "./platform";
+import { platform, type LookupResult, type Sense } from "./platform";
 import { displayPinyin } from "./pinyin";
 
-type Source = "paper" | "user" | "cedict" | "wiktionary" | "wikidata" | "unihan";
-
-interface Sense {
-  simplified: string;
-  traditional: string;
-  pinyin: string;
-  definitions: string[];
-  source: Source;
-  kind: string;
-  vocab_id: number | null;
-}
-
-interface Piece {
-  text: string;
-  pinyin: string;
-  gloss: string;
-  source: Source | "";
-}
-
-interface LookupResult {
-  word: string;
-  senses: Sense[];
-  more: Sense[];
-  phrases: Piece[];
-  words: Piece[];
-  chars: Piece[];
-  literal: string | null;
-  origin: string | null;
-  is_idiom: boolean;
-}
+type Source = Sense["source"];
 
 const SOURCE_LABEL: Record<Source, string> = {
   paper: "This document",
@@ -67,7 +38,7 @@ function SourceBadge({ source }: { source: Source }) {
 // The dictionary lookup + vocab-toggle + AI-help guts, shared between the
 // inline WordPopup and the detachable DictionaryWindow (Phase 6) so both
 // stay in sync without duplicating the logic. Shows the multi-pass lookup
-// from src-tauri/src/lookup.rs: glossaries, dictionary senses, "part of"
+// from engine/src/lookup.rs: glossaries, dictionary senses, "part of"
 // phrases, the word/character breakdown and collapsed specialist meanings.
 export function WordLookupPanel({
   word,
@@ -107,7 +78,7 @@ export function WordLookupPanel({
   const load = useCallback(() => {
     const id = ++requestId.current;
     setError("");
-    platform.call<LookupResult>("lookup_word", {
+    platform.call("lookup_word", {
       word: query,
       context: context ?? null,
       // The offset only locates the originally clicked word in the context.
@@ -194,8 +165,8 @@ export function WordLookupPanel({
     try {
       setAiHelp(
         action === "sentence"
-          ? await platform.call<string>("ai_use_in_sentence", { word: query })
-          : await platform.call<string>("ai_explain_span", { span: query, context: context || query }),
+          ? await platform.call("ai_use_in_sentence", { word: query })
+          : await platform.call("ai_explain_span", { span: query, context: context || query }),
       );
     } catch (e) {
       setAiError(String(e));

@@ -29,7 +29,8 @@ Open a PDF and Midget Mandarin splits its text into words and colours each word 
 
 | Part | Technology | Location |
 |---|---|---|
-| App shell | [Tauri 2](https://tauri.app) (Rust): windows, local database, dictionary lookup, AI requests | `src-tauri/` |
+| Engine | Rust: local database, library, dictionary lookup, vocab, AI requests, word-splitter jobs. No UI and no Tauri. | `engine/` |
+| Desktop shell | [Tauri 2](https://tauri.app) (Rust): windows, file dialogs, the macOS keychain, starting the sidecar | `src-tauri/` |
 | Interface | React 19, TypeScript, Tailwind CSS 4, Vite | `src/` |
 | Language processing | Python sidecar on `127.0.0.1:7420` (FastAPI): PDF text and page rendering (PyMuPDF), word splitting (pkuseg, LTP via ONNX Runtime), Anki export (genanki) | `sidecar/` |
 | Dictionaries | SQLite files built from open data | `data/` |
@@ -81,7 +82,7 @@ npm run tauri dev
 npm run dist:mac
 ```
 
-This rebuilds the dictionaries and the sidecar, then produces `src-tauri/target/release/bundle/macos/Midget Mandarin.app` and a `.dmg` installer next to it in `bundle/dmg/`. The installed app is about 400 MB without the LTP models; most of that is the bundled Python sidecar and the dictionaries.
+This rebuilds the dictionaries and the sidecar, then produces `target/release/bundle/macos/Midget Mandarin.app` and a `.dmg` installer next to it in `bundle/dmg/`. The installed app is about 400 MB without the LTP models; most of that is the bundled Python sidecar and the dictionaries.
 
 ### Word splitter models
 
@@ -103,10 +104,11 @@ The exported models are about 100 MB and 13 MB.
 ## Tests
 
 ```bash
-# Rust: unit tests, plus integration tests that talk to a running sidecar.
-# Start one first, in another terminal, unless `npm run tauri dev` is running:
+# Rust, from the repository root: unit tests, plus integration tests that talk
+# to a running sidecar. Start one first, in another terminal, unless
+# `npm run tauri dev` is running:
 #   cd sidecar && .venv/bin/python main.py
-cd src-tauri && cargo test
+cargo test --workspace
 
 # Word splitting: 106 hard cases (ambiguous phrases, context-dependent parts of
 # speech, technical terms, traditional characters, mixed scripts, …),
@@ -135,7 +137,9 @@ Current word-splitting results:
 ```
 src/                 React interface (Reader, Library, Vocab, Settings, theme.ts)
 src/platform/        The only code that talks to Tauri (see "The platform boundary")
-src-tauri/           Rust core: commands, SQLite schema, sidecar process, AI providers
+engine/              Rust engine: library, lookup, vocab, AI, splitter; SQLite schema
+src-tauri/           Desktop shell: Tauri setup, commands, keychain, sidecar process
+Cargo.toml           Rust workspace (engine + src-tauri)
 sidecar/             Python NLP service: main.py (HTTP API), segmentation.py,
                      neural_segmenter.py, pdf_extract.py, anki_export.py, tests/
 data/                Dictionary build scripts (outputs are git-ignored)
@@ -152,7 +156,21 @@ A web version is planned alongside the desktop app, sharing every screen (see [d
 - `platform.on` and `platform.broadcast` for app-wide events;
 - `platform.confirm`, `platform.onFileDrop`, the window functions, `platform.setWindowTheme` and `platform.appVersion` for everything else.
 
-When you add a Rust command, register it in `src-tauri/src/lib.rs` and add its name to `Command` in `src/platform/types.ts`. The build fails if the two lists differ.
+The Rust side follows the same rule. The engine in `engine/` does the work and never depends on Tauri. Where it needs the platform, the shell supplies it through two traits: `Events` to notify every window, and `Secrets` to store API keys. The desktop shell in `src-tauri/` provides these, plus the file dialogs and the sidecar process. A web server will provide its own.
+
+Every command is listed once, in `engine/src/commands.rs`. Three things are generated from that list, so they can't disagree:
+
+- the desktop's Tauri commands;
+- `Engine::dispatch`, the routing table a web server will use;
+- `src/platform/generated.ts`: each command's argument and result types, and the engine's structs. A wrong command name, argument or result type in the interface fails the type check.
+
+To add a command:
+
+1. Write it as a public method on `Engine`, in the engine module it belongs to. If the interface needs a new struct, derive `TS` on it and add it to the list in `engine/src/typescript.rs`.
+2. Add one line for it to the list in `engine/src/commands.rs`.
+3. Run `npm run gen:types`. `npm run build` does this too, and `cargo test` fails if the generated file is out of date.
+
+A command that needs the platform, such as showing a file dialog, goes in the list's `shell` section instead. Each shell then writes it by hand, and a shell that doesn't won't compile. The build also fails if the engine picks up a Tauri or keychain dependency.
 
 ## Licences
 

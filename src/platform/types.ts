@@ -6,35 +6,16 @@
 // A web implementation of the same interface comes later, so describe what
 // the app needs here, never what one platform happens to offer.
 
-/** Every command the engine answers. Must match src-tauri/src/lib.rs. */
-export type Command =
-  | "add_vocab"
-  | "ai_chat"
-  | "ai_explain_span"
-  | "ai_use_in_sentence"
-  | "delete_api_key"
-  | "delete_correction"
-  | "delete_document"
-  | "export_vocab_to_anki"
-  | "get_ai_settings"
-  | "get_document"
-  | "get_page_image"
-  | "get_reading_settings"
-  | "get_splitter_options"
-  | "get_thumbnail"
-  | "has_api_key"
-  | "import_pdf"
-  | "import_pdf_paths"
-  | "list_library"
-  | "list_vocab"
-  | "lookup_word"
-  | "remove_vocab"
-  | "save_api_key"
-  | "save_correction"
-  | "set_ai_settings"
-  | "set_reading_settings"
-  | "set_splitter"
-  | "sidecar_health";
+import type { Command, CommandArgs, CommandResults } from "./generated";
+
+export type { Command };
+
+/**
+ * A command's arguments, as a rest parameter: required when the command has a
+ * required argument, optional when it has none or only optional ones.
+ */
+export type CallArgs<C extends Command> =
+  Record<string, never> extends CommandArgs[C] ? [args?: CommandArgs[C]] : [args: CommandArgs[C]];
 
 /** Stops a subscription. Safe to call more than once. */
 export type Unsubscribe = () => void;
@@ -55,8 +36,12 @@ export interface WindowOptions {
 }
 
 export interface Platform {
-  /** Runs an engine command and resolves with its result. */
-  call<T = void>(command: Command, args?: Record<string, unknown>): Promise<T>;
+  /**
+   * Runs a command and resolves with its result. Commands, their arguments
+   * and their results are generated from the engine (src/platform/generated.ts),
+   * so a wrong name, argument or result type fails the type check.
+   */
+  call<C extends Command>(command: C, ...args: CallArgs<C>): Promise<CommandResults[C]>;
 
   /**
    * Subscribes to an app-wide event, sent by the engine (such as

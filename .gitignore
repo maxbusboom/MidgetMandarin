@@ -41,3 +41,6 @@ sidecar/neural_models
 # Dictionary build downloads and outputs (scripts/build-dictionaries.sh)
 data/specialist/sources
 data/specialist/idioms.txt
+
+# Cargo build output for the workspace (Cargo.toml)
+/target/

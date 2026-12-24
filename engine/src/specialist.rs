@@ -6,23 +6,12 @@
 //! It sits behind CC-CEDICT (see lookup.rs) and is optional: if the file is
 //! missing, lookups simply skip this layer.
 
-use std::path::{Path, PathBuf};
-use std::sync::Mutex;
+use std::path::Path;
 
 use rusqlite::{Connection, OpenFlags, OptionalExtension};
 
-pub struct SpecialistDb(pub Mutex<Option<Connection>>);
-
-fn specialist_path(_resource_dir: &Path) -> PathBuf {
-    if cfg!(debug_assertions) {
-        PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../data/specialist/specialist.sqlite")
-    } else {
-        _resource_dir.join("specialist.sqlite")
-    }
-}
-
-pub fn open(resource_dir: &Path) -> Option<Connection> {
-    let path = specialist_path(resource_dir);
+/// None if the database hasn't been built (EngineConfig::specialist_path).
+pub fn open(path: &Path) -> Option<Connection> {
     if !path.exists() {
         return None;
     }

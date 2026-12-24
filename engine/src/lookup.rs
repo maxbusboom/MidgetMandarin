@@ -28,20 +28,20 @@ use std::collections::HashSet;
 
 use rusqlite::Connection;
 use serde::Serialize;
-use tauri::State;
+use ts_rs::TS;
 
-use crate::cedict::{self, CedictDb, DictEntry};
+use crate::cedict::{self, DictEntry};
 use crate::glossary;
-use crate::specialist::{self, SpecEntry, SpecialistDb};
-use crate::AppDb;
+use crate::specialist::{self, SpecEntry};
+use crate::Engine;
 
-#[derive(Serialize, Clone, Debug)]
+#[derive(Serialize, Clone, Debug, TS)]
 pub struct Sense {
     pub simplified: String,
     pub traditional: String,
     pub pinyin: String,
     pub definitions: Vec<String>,
-    /// "paper" | "user" | "cedict" | "wiktionary" | "wikidata" | "unihan"
+    #[ts(type = "\"paper\" | \"user\" | \"cedict\" | \"wiktionary\" | \"wikidata\" | \"unihan\"")]
     pub source: String,
     /// "word" | "idiom" | "proverb" | "phrase" | "char" | "name" | "term"
     pub kind: String,
@@ -49,15 +49,17 @@ pub struct Sense {
     pub vocab_id: Option<i64>,
 }
 
-#[derive(Serialize, Clone, Debug)]
+#[derive(Serialize, Clone, Debug, TS)]
 pub struct Piece {
     pub text: String,
     pub pinyin: String,
     pub gloss: String,
+    /// "" when no dictionary gave the gloss.
+    #[ts(type = "\"paper\" | \"user\" | \"cedict\" | \"wiktionary\" | \"wikidata\" | \"unihan\" | \"\"")]
     pub source: String,
 }
 
-#[derive(Serialize, Debug)]
+#[derive(Serialize, Debug, TS)]
 pub struct LookupResult {
     pub word: String,
     pub senses: Vec<Sense>,
@@ -702,24 +704,23 @@ pub fn lookup(
     Ok(LookupResult { word: word.to_string(), senses, more, phrases, words, chars, literal, origin, is_idiom })
 }
 
-#[tauri::command]
-pub fn lookup_word(
-    word: String,
-    context: Option<String>,
-    offset: Option<usize>,
-    doc_id: Option<i64>,
-    cedict: State<'_, CedictDb>,
-    specialist: State<'_, SpecialistDb>,
-    db: State<'_, AppDb>,
-) -> Result<LookupResult, String> {
-    let cedict_conn = cedict.0.lock().unwrap();
-    let Some(cedict_conn) = cedict_conn.as_ref() else {
-        return Err("CC-CEDICT database not found — run `python data/cedict/build_db.py` first (see PLAN.md).".into());
-    };
-    let spec_conn = specialist.0.lock().unwrap();
-    let app_conn = db.0.lock().unwrap();
-    let dicts = Dicts { cedict: cedict_conn, specialist: spec_conn.as_ref(), app: &app_conn };
-    lookup(&dicts, &word, context.as_deref(), offset, doc_id).map_err(|e| e.to_string())
+impl Engine {
+    pub fn lookup_word(
+        &self,
+        word: String,
+        context: Option<String>,
+        offset: Option<usize>,
+        doc_id: Option<i64>,
+    ) -> Result<LookupResult, String> {
+        let cedict_conn = self.cedict.lock().unwrap();
+        let Some(cedict_conn) = cedict_conn.as_ref() else {
+            return Err("CC-CEDICT database not found — run `python data/cedict/build_db.py` first (see PLAN.md).".into());
+        };
+        let spec_conn = self.specialist.lock().unwrap();
+        let app_conn = self.db.lock().unwrap();
+        let dicts = Dicts { cedict: cedict_conn, specialist: spec_conn.as_ref(), app: &app_conn };
+        lookup(&dicts, &word, context.as_deref(), offset, doc_id).map_err(|e| e.to_string())
+    }
 }
 
 #[cfg(test)]
@@ -728,11 +729,11 @@ mod tests {
     //! data/specialist/specialist.sqlite), since what these check is how the
     //! passes behave on real dictionary data.
     use super::*;
-    use std::path::Path;
+    use crate::testing::repo_data;
 
     fn with_dicts(f: impl FnOnce(&Dicts)) {
-        let cedict = cedict::open(Path::new("")).expect("build data/cedict/cedict.sqlite first");
-        let spec = specialist::open(Path::new(""));
+        let cedict = cedict::open(&repo_data("cedict/cedict.sqlite")).expect("build data/cedict/cedict.sqlite first");
+        let spec = specialist::open(&repo_data("specialist/specialist.sqlite"));
         let app = Connection::open_in_memory().unwrap();
         app.execute_batch(include_str!("../migrations/schema.sql")).unwrap();
         app.execute("INSERT INTO library (id, filename, title) VALUES (1, 'a.pdf', 'A')", []).unwrap();

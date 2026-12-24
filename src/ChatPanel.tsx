@@ -1,12 +1,9 @@
 import { useState } from "react";
-import { platform } from "./platform";
+import { platform, type ChatMessage } from "./platform";
 import { Send, X } from "lucide-react";
 import { IconButton } from "./ui";
 
-interface Message {
-  role: "user" | "assistant";
-  content: string;
-}
+type Message = ChatMessage;
 
 export function ChatPanel({
   docId,
@@ -34,7 +31,7 @@ export function ChatPanel({
     setSending(true);
     setError("");
     try {
-      const reply = await platform.call<string>("ai_chat", { docId, messages: next });
+      const reply = await platform.call("ai_chat", { docId, messages: next });
       setMessages([...next, { role: "assistant", content: reply }]);
     } catch (e) {
       setError(String(e));

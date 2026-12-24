@@ -3,7 +3,7 @@
 Chinese technical writing usually gives the English for a term the first time
 it appears: 线粒体自噬(mitophagy), 活性氧（reactive oxygen species, ROS）.
 Those pairs beat any dictionary for that paper, so the app consults them
-first (see src-tauri/src/lookup.rs).
+first (see engine/src/lookup.rs).
 
 The hard part is where the term starts: in 本研究发现线粒体自噬(mitophagy) the
 bracket follows a run of characters, and only its tail is the term. This

@@ -5,8 +5,9 @@
   "type": "module",
   "scripts": {
     "dev": "vite",
+    "gen:types": "cargo run --quiet -p midget-mandarin-engine --bin export-ts",
     "check:platform": "node scripts/check-platform-imports.mjs",
-    "build": "npm run check:platform && tsc && vite build",
+    "build": "npm run gen:types && npm run check:platform && tsc && vite build",
     "preview": "vite preview",
     "tauri": "tauri",
     "build:sidecar": "bash scripts/build-sidecar.sh",

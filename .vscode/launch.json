@@ -13,7 +13,7 @@
       "name": "Tauri: debug app",
       "type": "lldb",
       "request": "launch",
-      "program": "${workspaceFolder}/src-tauri/target/debug/midget-mandarin",
+      "program": "${workspaceFolder}/target/debug/midget-mandarin",
       "args": [],
       "cwd": "${workspaceFolder}/src-tauri"
     }

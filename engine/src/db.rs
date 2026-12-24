@@ -1,4 +1,4 @@
-//! App-data SQLite (library/vocab/settings). See migrations/schema.sql.
+//! App-data SQLite (library/vocab/settings). See engine/migrations/schema.sql.
 
 use std::path::Path;
 

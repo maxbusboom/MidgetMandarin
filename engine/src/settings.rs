@@ -5,13 +5,13 @@
 
 use rusqlite::Connection;
 use serde::{Deserialize, Serialize};
-use tauri::State;
+use ts_rs::TS;
+use crate::Engine;
 
-use crate::AppDb;
-
-#[derive(Serialize, Deserialize, Clone)]
+#[derive(Serialize, Deserialize, Clone, TS)]
 pub struct ReadingSettings {
-    pub font_family: String, // "sans" | "serif"
+    #[ts(type = "\"sans\" | \"serif\"")]
+    pub font_family: String,
     pub font_size: f64,      // px
     pub line_height: f64,    // unitless multiplier
     pub text_width_pct: f64, // % of the window's width
@@ -50,16 +50,16 @@ fn write_settings(conn: &Connection, settings: &ReadingSettings) -> Result<(), S
     Ok(())
 }
 
-#[tauri::command]
-pub fn get_reading_settings(db: State<'_, AppDb>) -> Result<ReadingSettings, String> {
-    let conn = db.0.lock().unwrap();
-    Ok(read_settings(&conn))
-}
+impl Engine {
+    pub fn get_reading_settings(&self) -> Result<ReadingSettings, String> {
+        let conn = self.db.lock().unwrap();
+        Ok(read_settings(&conn))
+    }
 
-#[tauri::command]
-pub fn set_reading_settings(settings: ReadingSettings, db: State<'_, AppDb>) -> Result<(), String> {
-    let conn = db.0.lock().unwrap();
-    write_settings(&conn, &settings)
+    pub fn set_reading_settings(&self, settings: ReadingSettings) -> Result<(), String> {
+        let conn = self.db.lock().unwrap();
+        write_settings(&conn, &settings)
+    }
 }
 
 #[cfg(test)]

@@ -1,18 +1,9 @@
 import { useCallback, useEffect, useState } from "react";
-import { platform } from "./platform";
+import { platform, type SplitterOptions } from "./platform";
 import { Check } from "lucide-react";
 import { Alert, Badge } from "./ui";
 
-type Choice = "ltp-base" | "ltp-small" | "pkuseg" | "llm";
-
-interface SplitterOptions {
-  choice: Choice;
-  installed: string[];
-  ai_enabled: boolean;
-  ai_has_key: boolean;
-  ai_provider: string;
-  ai_model: string;
-}
+type Choice = SplitterOptions["choice"];
 
 const PROVIDER_NAMES: Record<string, string> = { anthropic: "Anthropic", openai: "OpenAI" };
 
@@ -55,7 +46,7 @@ export function SplitterSettingsSection() {
   const [error, setError] = useState("");
 
   const refresh = useCallback(() => {
-    platform.call<SplitterOptions>("get_splitter_options")
+    platform.call("get_splitter_options")
       .then(setOptions)
       .catch((e) => setError(String(e)));
   }, []);

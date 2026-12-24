@@ -16,10 +16,10 @@ use std::sync::{Arc, LazyLock, Mutex};
 
 use rusqlite::{Connection, OptionalExtension};
 use serde::Serialize;
-use tauri::{AppHandle, Emitter, Manager, State};
+use ts_rs::TS;
 
 use crate::ai::{self, AiConfig};
-use crate::{sidecar, AppDb};
+use crate::{sidecar, Engine};
 
 const SETTINGS_KEY: &str = "splitter";
 pub const CHOICES: [&str; 4] = ["ltp-base", "ltp-small", "pkuseg", "llm"];
@@ -61,8 +61,9 @@ pub fn resolve_local(choice: Option<&str>, installed: &[String], default: &str) 
     }
 }
 
-#[derive(Serialize)]
+#[derive(Serialize, TS)]
 pub struct SplitterOptions {
+    #[ts(type = "\"ltp-base\" | \"ltp-small\" | \"pkuseg\" | \"llm\"")]
     choice: String,
     /// Local splitters installed, best first.
     installed: Vec<String>,
@@ -72,35 +73,36 @@ pub struct SplitterOptions {
     ai_model: String,
 }
 
-#[tauri::command]
-pub async fn get_splitter_options(db: State<'_, AppDb>) -> Result<SplitterOptions, String> {
-    let (installed, default) = sidecar::segmenters()
-        .await
-        .unwrap_or_else(|_| (vec!["pkuseg".to_string()], "pkuseg".to_string()));
-    let conn = db.0.lock().unwrap();
-    let (ai_enabled, ai_has_key, ai_provider, ai_model) = ai::ai_status(&conn);
-    Ok(SplitterOptions {
-        choice: read_choice(&conn).unwrap_or(default),
-        installed,
-        ai_enabled,
-        ai_has_key,
-        ai_provider,
-        ai_model,
-    })
-}
+impl Engine {
+    pub async fn get_splitter_options(&self) -> Result<SplitterOptions, String> {
+        let (installed, default) = sidecar::segmenters()
+            .await
+            .unwrap_or_else(|_| (vec!["pkuseg".to_string()], "pkuseg".to_string()));
+        // Reading the key can wait on a keychain prompt: not under the lock.
+        let (ai_enabled, ai_has_key, ai_provider, ai_model) = self.ai_status().await;
+        let conn = self.db.lock().unwrap();
+        Ok(SplitterOptions {
+            choice: read_choice(&conn).unwrap_or(default),
+            installed,
+            ai_enabled,
+            ai_has_key,
+            ai_provider,
+            ai_model,
+        })
+    }
 
-#[tauri::command]
-pub fn set_splitter(choice: String, app: AppHandle, db: State<'_, AppDb>) -> Result<(), String> {
-    if !CHOICES.contains(&choice.as_str()) {
-        return Err(format!("unknown splitter: {choice}"));
+    pub fn set_splitter(&self, choice: String) -> Result<(), String> {
+        if !CHOICES.contains(&choice.as_str()) {
+            return Err(format!("unknown splitter: {choice}"));
+        }
+        {
+            let conn = self.db.lock().unwrap();
+            write_choice(&conn, &choice)?;
+        }
+        // Open readers re-fetch their document, which re-splits it.
+        self.emit("splitter-changed", &choice);
+        Ok(())
     }
-    {
-        let conn = db.0.lock().unwrap();
-        write_choice(&conn, &choice)?;
-    }
-    // Open readers re-fetch their document, which re-splits it.
-    let _ = app.emit("splitter-changed", &choice);
-    Ok(())
 }
 
 // ---------------------------------------------------------------------------
@@ -199,19 +201,20 @@ struct Finished {
 
 /// Starts splitting `texts` with the AI model unless a job for this
 /// document is already running. Emits `ai-split-progress` per paragraph and
-/// `ai-split-finished` at the end.
-pub fn spawn_ai_split(app: AppHandle, doc_id: i64, texts: Vec<String>, cfg: AiConfig) {
+/// `ai-split-finished` at the end. Must be called from within a Tokio
+/// runtime (both shells' async commands are).
+pub fn spawn_ai_split(engine: Arc<Engine>, doc_id: i64, texts: Vec<String>, cfg: AiConfig) {
     if texts.is_empty() || !RUNNING.lock().unwrap().insert(doc_id) {
         return;
     }
-    tauri::async_runtime::spawn(async move {
-        let result = run_ai_split(&app, doc_id, texts, Arc::new(cfg)).await;
+    tokio::spawn(async move {
+        let result = run_ai_split(&engine, doc_id, texts, Arc::new(cfg)).await;
         RUNNING.lock().unwrap().remove(&doc_id);
         let (failed, error) = match result {
             Ok(failed) => (failed, None),
             Err(e) => (0, Some(e)),
         };
-        let _ = app.emit("ai-split-finished", Finished { doc_id, failed, error });
+        engine.emit("ai-split-finished", Finished { doc_id, failed, error });
     });
 }
 
@@ -247,7 +250,7 @@ async fn split_batch(cfg: &AiConfig, pieces: &[String]) -> Result<Vec<Option<Vec
 }
 
 /// Returns how many paragraphs couldn't be split (they keep the local split).
-async fn run_ai_split(app: &AppHandle, doc_id: i64, texts: Vec<String>, cfg: Arc<AiConfig>) -> Result<usize, String> {
+async fn run_ai_split(engine: &Engine, doc_id: i64, texts: Vec<String>, cfg: Arc<AiConfig>) -> Result<usize, String> {
     let model_key = cfg.model_key();
     // piece list: (paragraph index, piece)
     let mut pieces: Vec<(usize, String)> = Vec::new();
@@ -281,7 +284,7 @@ async fn run_ai_split(app: &AppHandle, doc_id: i64, texts: Vec<String>, cfg: Arc
     let mut done = texts.iter().enumerate().filter(|(p, _)| remaining[*p] == 0).count();
     let mut failed = 0;
     let mut finished_paragraphs: Vec<usize> = Vec::new();
-    let _ = app.emit("ai-split-progress", Progress { doc_id, done, total });
+    engine.emit("ai-split-progress", Progress { doc_id, done, total });
 
     let mut queue = batches.into_iter();
     let mut running = tokio::task::JoinSet::new();
@@ -325,14 +328,13 @@ async fn run_ai_split(app: &AppHandle, doc_id: i64, texts: Vec<String>, cfg: Arc
             };
             match tokens {
                 Some(tokens) => {
-                    let db = app.state::<AppDb>();
-                    let conn = db.0.lock().unwrap();
+                    let conn = engine.db.lock().unwrap();
                     store_tokens(&conn, &texts[p], &model_key, &tokens)?;
                 }
                 None => failed += 1,
             }
             done += 1;
-            let _ = app.emit("ai-split-progress", Progress { doc_id, done, total });
+            engine.emit("ai-split-progress", Progress { doc_id, done, total });
         }
     }
     Ok(failed)

@@ -20,7 +20,9 @@ function unsubscriber(pending: Promise<UnlistenFn>): Unsubscribe {
 }
 
 export const tauriPlatform: Platform = {
-  call: (command, args) => invoke(command, args),
+  // The generated types (Platform["call"]) check every call site; Tauri itself
+  // takes any command name and arguments.
+  call: ((command: string, args?: Record<string, unknown>) => invoke(command, args)) as Platform["call"],
 
   on: (event, handler) => unsubscriber(listen(event, (e) => handler(e.payload as never))),
 

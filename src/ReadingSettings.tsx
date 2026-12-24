@@ -1,14 +1,7 @@
 import { useEffect, useState } from "react";
-import { platform } from "./platform";
+import { platform, type ReadingSettings } from "./platform";
 import { Minus, Plus } from "lucide-react";
 import { IconButton, Segmented } from "./ui";
-
-export interface ReadingSettings {
-  font_family: "sans" | "serif";
-  font_size: number;
-  line_height: number;
-  text_width_pct: number;
-}
 
 const DEFAULT_SETTINGS: ReadingSettings = { font_family: "sans", font_size: 18, line_height: 1.8, text_width_pct: 100 };
 
@@ -33,7 +26,7 @@ export function useReadingSettings() {
   const [settings, setSettings] = useState<ReadingSettings>(DEFAULT_SETTINGS);
 
   useEffect(() => {
-    platform.call<ReadingSettings>("get_reading_settings")
+    platform.call("get_reading_settings")
       .then(setSettings)
       .catch(() => {});
   }, []);

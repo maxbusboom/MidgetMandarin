@@ -1,14 +1,12 @@
 //! Anki .apkg export — straight from the personal vocab table to a deck,
-//! via the sidecar's genanki integration (see PLAN.md phase 4).
+//! via the sidecar's genanki integration (see PLAN.md phase 4). Choosing
+//! where to save it is the shell's job.
 
 use std::path::Path;
 
-use tauri::{AppHandle, State};
-use tauri_plugin_dialog::DialogExt;
-
 use crate::sidecar;
 use crate::vocab::{list_vocab_rows, VocabEntry};
-use crate::AppDb;
+use crate::Engine;
 
 const DECK_NAME: &str = "Midget Mandarin Vocab";
 
@@ -32,35 +30,29 @@ async fn export_words_to_path(words: &[VocabEntry], output_path: &Path) -> Resul
     sidecar::export_anki(words_to_json(words), DECK_NAME, output_path).await
 }
 
-#[tauri::command]
-pub async fn export_vocab_to_anki(app: AppHandle, db: State<'_, AppDb>) -> Result<String, String> {
-    let words = {
-        let conn = db.0.lock().unwrap();
-        list_vocab_rows(&conn)?
-    };
-    if words.is_empty() {
-        return Err("Your vocabulary list is empty — add some words first.".into());
+impl Engine {
+    /// Fails, with the message to show, if there's nothing to export. Shells
+    /// call this before asking where to save, so an empty list never opens
+    /// a save dialog.
+    pub fn check_vocab_exportable(&self) -> Result<(), String> {
+        let conn = self.db.lock().unwrap();
+        if list_vocab_rows(&conn)?.is_empty() {
+            return Err("Your vocabulary list is empty — add some words first.".into());
+        }
+        Ok(())
     }
 
-    let picked = {
-        let app = app.clone();
-        tokio::task::spawn_blocking(move || {
-            app.dialog()
-                .file()
-                .add_filter("Anki Deck", &["apkg"])
-                .set_file_name("midget-mandarin-vocab.apkg")
-                .blocking_save_file()
-        })
-        .await
-        .map_err(|e| e.to_string())?
-    };
-    let Some(file_path) = picked else {
-        return Err("no destination selected".into());
-    };
-    let output_path = file_path.into_path().map_err(|e| e.to_string())?;
-
-    export_words_to_path(&words, &output_path).await?;
-    Ok(output_path.to_string_lossy().into_owned())
+    /// Writes the vocab list as an Anki deck to `output_path`, and returns
+    /// that path for display.
+    pub async fn export_vocab_to_anki(&self, output_path: &Path) -> Result<String, String> {
+        self.check_vocab_exportable()?;
+        let words = {
+            let conn = self.db.lock().unwrap();
+            list_vocab_rows(&conn)?
+        };
+        export_words_to_path(&words, output_path).await?;
+        Ok(output_path.to_string_lossy().into_owned())
+    }
 }
 
 #[cfg(test)]

@@ -1,17 +1,8 @@
 import { useEffect, useState } from "react";
-import { platform } from "./platform";
+import { platform, type VocabEntry } from "./platform";
 import { BookMarked, Download, Trash2 } from "lucide-react";
 import { displayPinyin } from "./pinyin";
 import { Alert, Button, IconButton, PageHeader, SearchInput } from "./ui";
-
-interface VocabEntry {
-  id: number;
-  simplified: string;
-  traditional: string;
-  pinyin: string;
-  definition: string;
-  added_at: string;
-}
 
 export function Vocab() {
   const [entries, setEntries] = useState<VocabEntry[]>([]);
@@ -22,7 +13,7 @@ export function Vocab() {
 
   async function refresh() {
     try {
-      setEntries(await platform.call<VocabEntry[]>("list_vocab"));
+      setEntries(await platform.call("list_vocab"));
     } catch (e) {
       setError(String(e));
     }
@@ -54,7 +45,7 @@ export function Vocab() {
     setStatus("");
     setExporting(true);
     try {
-      const path = await platform.call<string>("export_vocab_to_anki");
+      const path = await platform.call("export_vocab_to_anki");
       setStatus(`Exported to ${path}`);
     } catch (e) {
       setError(String(e));

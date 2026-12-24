@@ -1,25 +1,25 @@
 //! BYOK AI features (PLAN.md phase 5): a thin provider abstraction over
-//! Anthropic/OpenAI, OS-keychain key storage, document-scoped chat, "use in
+//! Anthropic/OpenAI, key storage through the shell's Secrets (the OS keychain
+//! on desktop), document-scoped chat, "use in
 //! a sentence", and a segmentation-fallback for spans jieba+CEDICT couldn't
 //! resolve. Nothing here ever runs unless the user turns AI on and supplies
 //! their own key — `require_enabled` gates every command before any key
 //! lookup or network call happens.
 
-use keyring::Entry;
 use rusqlite::Connection;
 use serde::{Deserialize, Serialize};
-use tauri::State;
+use ts_rs::TS;
 
-use crate::AppDb;
+use crate::Engine;
 
-const KEYCHAIN_SERVICE: &str = "com.midgetmandarin.app";
 const SETTINGS_KEY: &str = "ai_settings";
 const MAX_CONTEXT_CHARS: usize = 8000;
 
-#[derive(Serialize, Deserialize, Clone, Debug)]
+#[derive(Serialize, Deserialize, Clone, Debug, TS)]
 pub struct AiSettings {
     pub enabled: bool,
-    pub provider: String, // "anthropic" | "openai"
+    #[ts(type = "\"anthropic\" | \"openai\"")]
+    pub provider: String,
     pub model: String,
 }
 
@@ -33,9 +33,10 @@ impl Default for AiSettings {
     }
 }
 
-#[derive(Serialize, Deserialize, Clone)]
+#[derive(Serialize, Deserialize, Clone, TS)]
 pub struct ChatMessage {
-    pub role: String, // "user" | "assistant"
+    #[ts(type = "\"user\" | \"assistant\"")]
+    pub role: String,
     pub content: String,
 }
 
@@ -76,48 +77,16 @@ fn truncate_context(text: &str) -> String {
     }
 }
 
-#[tauri::command]
-pub fn get_ai_settings(db: State<'_, AppDb>) -> Result<AiSettings, String> {
-    let conn = db.0.lock().unwrap();
-    Ok(read_settings(&conn))
-}
+// API keys are stored under the provider's name ("anthropic", "openai").
 
-#[tauri::command]
-pub fn set_ai_settings(settings: AiSettings, db: State<'_, AppDb>) -> Result<(), String> {
-    let conn = db.0.lock().unwrap();
-    write_settings(&conn, &settings)
-}
-
-fn keychain_entry(provider: &str) -> Result<Entry, String> {
-    Entry::new(KEYCHAIN_SERVICE, provider).map_err(|e| e.to_string())
-}
-
-#[tauri::command]
-pub fn save_api_key(provider: String, key: String) -> Result<(), String> {
-    keychain_entry(&provider)?.set_password(&key).map_err(|e| e.to_string())
-}
-
-#[tauri::command]
-pub fn has_api_key(provider: String) -> Result<bool, String> {
-    match keychain_entry(&provider)?.get_password() {
-        Ok(_) => Ok(true),
-        Err(keyring::Error::NoEntry) => Ok(false),
-        Err(e) => Err(e.to_string()),
+impl Engine {
+    /// The saved key for `provider`, or the message to show if there isn't one.
+    async fn api_key(&self, provider: &str) -> Result<String, String> {
+        match self.secret(provider).await {
+            Ok(Some(key)) => Ok(key),
+            _ => Err("No API key saved for this provider — add one in AI Settings.".to_string()),
+        }
     }
-}
-
-#[tauri::command]
-pub fn delete_api_key(provider: String) -> Result<(), String> {
-    match keychain_entry(&provider)?.delete_credential() {
-        Ok(()) | Err(keyring::Error::NoEntry) => Ok(()),
-        Err(e) => Err(e.to_string()),
-    }
-}
-
-fn get_api_key(provider: &str) -> Result<String, String> {
-    keychain_entry(provider)?
-        .get_password()
-        .map_err(|_| "No API key saved for this provider — add one in AI Settings.".to_string())
 }
 
 #[async_trait::async_trait]
@@ -221,77 +190,98 @@ fn provider_for(name: &str) -> Result<Box<dyn Provider + Send + Sync>, String> {
     }
 }
 
-#[tauri::command]
-pub async fn ai_chat(doc_id: Option<i64>, messages: Vec<ChatMessage>, db: State<'_, AppDb>) -> Result<String, String> {
-    let (settings, doc_text) = {
-        let conn = db.0.lock().unwrap();
-        let settings = require_enabled(&conn)?;
-        let doc_text = doc_id.and_then(|id| {
-            conn.query_row("SELECT extracted_text FROM library WHERE id = ?1", [id], |row| row.get::<_, String>(0))
-                .ok()
-        });
-        (settings, doc_text)
-    };
+impl Engine {
+    pub fn get_ai_settings(&self) -> Result<AiSettings, String> {
+        let conn = self.db.lock().unwrap();
+        Ok(read_settings(&conn))
+    }
 
-    let api_key = get_api_key(&settings.provider)?;
-    let provider = provider_for(&settings.provider)?;
+    pub fn set_ai_settings(&self, settings: AiSettings) -> Result<(), String> {
+        let conn = self.db.lock().unwrap();
+        write_settings(&conn, &settings)
+    }
 
-    let system = match doc_text {
-        Some(text) => format!(
-            "You are a helpful assistant for a Mandarin Chinese reading app. The user is reading \
-             the document below. Answer questions about it, and help explain vocabulary, grammar, \
-             and meaning. Keep answers concise.\n\n--- Document ---\n{}",
-            truncate_context(&text)
-        ),
-        None => "You are a helpful assistant for a Mandarin Chinese reading app. Keep answers concise.".to_string(),
-    };
+    pub async fn save_api_key(&self, provider: String, key: String) -> Result<(), String> {
+        self.set_secret(&provider, &key).await
+    }
 
-    provider.chat(&api_key, &settings.model, &system, &messages, 1024).await
-}
+    pub async fn has_api_key(&self, provider: String) -> Result<bool, String> {
+        Ok(self.secret(&provider).await?.is_some())
+    }
 
-#[tauri::command]
-pub async fn ai_use_in_sentence(word: String, db: State<'_, AppDb>) -> Result<String, String> {
-    let settings = {
-        let conn = db.0.lock().unwrap();
-        require_enabled(&conn)?
-    };
-    let api_key = get_api_key(&settings.provider)?;
-    let provider = provider_for(&settings.provider)?;
+    pub async fn delete_api_key(&self, provider: String) -> Result<(), String> {
+        self.delete_secret(&provider).await
+    }
 
-    let system = "You are a helpful assistant for a Mandarin Chinese learner. Given a word, write \
-                  one natural example sentence in Chinese using it, then give an English translation \
-                  on the next line. Keep it short and beginner-friendly."
-        .to_string();
-    let messages = vec![ChatMessage { role: "user".into(), content: format!("Word: {word}") }];
+    pub async fn ai_chat(&self, doc_id: Option<i64>, messages: Vec<ChatMessage>) -> Result<String, String> {
+        let (settings, doc_text) = {
+            let conn = self.db.lock().unwrap();
+            let settings = require_enabled(&conn)?;
+            let doc_text = doc_id.and_then(|id| {
+                conn.query_row("SELECT extracted_text FROM library WHERE id = ?1", [id], |row| row.get::<_, String>(0))
+                    .ok()
+            });
+            (settings, doc_text)
+        };
 
-    provider.chat(&api_key, &settings.model, &system, &messages, 1024).await
-}
+        let api_key = self.api_key(&settings.provider).await?;
+        let provider = provider_for(&settings.provider)?;
 
-/// Segmentation fallback: triggered from the frontend specifically when
-/// jieba+CEDICT couldn't resolve a clicked span (no dictionary entry found)
-/// — a real, detectable proxy for "low confidence" since jieba itself
-/// exposes no confidence score. Common on poetry/classical Chinese/names.
-#[tauri::command]
-pub async fn ai_explain_span(span: String, context: String, db: State<'_, AppDb>) -> Result<String, String> {
-    let settings = {
-        let conn = db.0.lock().unwrap();
-        require_enabled(&conn)?
-    };
-    let api_key = get_api_key(&settings.provider)?;
-    let provider = provider_for(&settings.provider)?;
+        let system = match doc_text {
+            Some(text) => format!(
+                "You are a helpful assistant for a Mandarin Chinese reading app. The user is reading \
+                 the document below. Answer questions about it, and help explain vocabulary, grammar, \
+                 and meaning. Keep answers concise.\n\n--- Document ---\n{}",
+                truncate_context(&text)
+            ),
+            None => "You are a helpful assistant for a Mandarin Chinese reading app. Keep answers concise.".to_string(),
+        };
 
-    let system = "You are a Mandarin Chinese dictionary assistant. The user's word segmenter and \
-                  dictionary couldn't resolve a span of text, which sometimes happens with classical \
-                  Chinese, poetry, or names. Given the span and its surrounding sentence, identify \
-                  what it most likely means (breaking it into the correct word(s) if the segmentation \
-                  was wrong), and give pinyin and a brief definition/explanation."
-        .to_string();
-    let messages = vec![ChatMessage {
-        role: "user".into(),
-        content: format!("Span: {span}\nSentence: {context}"),
-    }];
+        provider.chat(&api_key, &settings.model, &system, &messages, 1024).await
+    }
 
-    provider.chat(&api_key, &settings.model, &system, &messages, 1024).await
+    pub async fn ai_use_in_sentence(&self, word: String) -> Result<String, String> {
+        let settings = {
+            let conn = self.db.lock().unwrap();
+            require_enabled(&conn)?
+        };
+        let api_key = self.api_key(&settings.provider).await?;
+        let provider = provider_for(&settings.provider)?;
+
+        let system = "You are a helpful assistant for a Mandarin Chinese learner. Given a word, write \
+                      one natural example sentence in Chinese using it, then give an English translation \
+                      on the next line. Keep it short and beginner-friendly."
+            .to_string();
+        let messages = vec![ChatMessage { role: "user".into(), content: format!("Word: {word}") }];
+
+        provider.chat(&api_key, &settings.model, &system, &messages, 1024).await
+    }
+
+    /// Segmentation fallback: triggered from the frontend specifically when
+    /// jieba+CEDICT couldn't resolve a clicked span (no dictionary entry found)
+    /// — a real, detectable proxy for "low confidence" since jieba itself
+    /// exposes no confidence score. Common on poetry/classical Chinese/names.
+    pub async fn ai_explain_span(&self, span: String, context: String) -> Result<String, String> {
+        let settings = {
+            let conn = self.db.lock().unwrap();
+            require_enabled(&conn)?
+        };
+        let api_key = self.api_key(&settings.provider).await?;
+        let provider = provider_for(&settings.provider)?;
+
+        let system = "You are a Mandarin Chinese dictionary assistant. The user's word segmenter and \
+                      dictionary couldn't resolve a span of text, which sometimes happens with classical \
+                      Chinese, poetry, or names. Given the span and its surrounding sentence, identify \
+                      what it most likely means (breaking it into the correct word(s) if the segmentation \
+                      was wrong), and give pinyin and a brief definition/explanation."
+            .to_string();
+        let messages = vec![ChatMessage {
+            role: "user".into(),
+            content: format!("Span: {span}\nSentence: {context}"),
+        }];
+
+        provider.chat(&api_key, &settings.model, &system, &messages, 1024).await
+    }
 }
 
 // ---------------------------------------------------------------------------
@@ -313,24 +303,33 @@ impl AiConfig {
     }
 }
 
-/// AI turned on and a key saved — doesn't touch the network.
-pub(crate) fn ai_config(conn: &Connection) -> Result<AiConfig, String> {
-    let settings = require_enabled(conn)?;
-    let api_key = get_api_key(&settings.provider)?;
-    Ok(AiConfig { provider: settings.provider, model: settings.model, api_key })
+impl Engine {
+    /// AI turned on and a key saved — doesn't touch the network.
+    pub(crate) async fn ai_config(&self) -> Result<AiConfig, String> {
+        let settings = {
+            let conn = self.db.lock().unwrap();
+            require_enabled(&conn)?
+        };
+        let api_key = self.api_key(&settings.provider).await?;
+        Ok(AiConfig { provider: settings.provider, model: settings.model, api_key })
+    }
+
+    /// (enabled, has key, provider, model) for the settings screens.
+    pub(crate) async fn ai_status(&self) -> (bool, bool, String, String) {
+        let settings = {
+            let conn = self.db.lock().unwrap();
+            read_settings(&conn)
+        };
+        let has_key = matches!(self.secret(&settings.provider).await, Ok(Some(_)));
+        (settings.enabled, has_key, settings.provider, settings.model)
+    }
 }
 
-/// The cache key for the model currently chosen, without touching the
-/// keychain (see AiConfig::model_key).
+/// The cache key for the model currently chosen, without reading the API key
+/// from Secrets (see AiConfig::model_key).
 pub(crate) fn current_model_key(conn: &Connection) -> String {
     let settings = read_settings(conn);
     format!("{}:{}", settings.provider, settings.model)
-}
-
-pub(crate) fn ai_status(conn: &Connection) -> (bool, bool, String, String) {
-    let settings = read_settings(conn);
-    let has_key = keychain_entry(&settings.provider).and_then(|e| e.get_password().map_err(|e| e.to_string())).is_ok();
-    (settings.enabled, has_key, settings.provider, settings.model)
 }
 
 const SPLIT_SYSTEM: &str = "You split Chinese text into words and tag each word's part of speech, \

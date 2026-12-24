@@ -1,16 +1,7 @@
 import { useEffect, useMemo, useRef, useState } from "react";
-import { platform } from "./platform";
+import { platform, type LibraryEntry } from "./platform";
 import { FilePlus2, FileText, Loader2, Trash2, Upload } from "lucide-react";
 import { Alert, Button, PageHeader, SearchInput, Segmented } from "./ui";
-
-export interface LibraryEntry {
-  id: number;
-  filename: string;
-  title: string;
-  added_at: string;
-  page_count: number | null;
-  character_set: "simplified" | "traditional";
-}
 
 type Sort = "recent" | "title";
 
@@ -40,7 +31,7 @@ function Cover({ entry }: { entry: LibraryEntry }) {
       (items) => {
         if (!items.some((i) => i.isIntersecting)) return;
         io.disconnect();
-        platform.call<string>("get_thumbnail", { id: entry.id })
+        platform.call("get_thumbnail", { id: entry.id })
           .then((data) => {
             thumbnailCache.set(entry.id, data);
             setSrc(data);
@@ -126,7 +117,7 @@ export function Library({ onOpen, importRequest }: { onOpen: (id: number) => voi
 
   async function refresh() {
     try {
-      setEntries(await platform.call<LibraryEntry[]>("list_library"));
+      setEntries(await platform.call("list_library"));
     } catch (e) {
       setError(String(e));
     }
@@ -173,7 +164,7 @@ export function Library({ onOpen, importRequest }: { onOpen: (id: number) => voi
         setImporting(true);
         setError("");
         try {
-          const outcome = await platform.call<{ imported: LibraryEntry[]; errors: string[] }>("import_pdf_paths", {
+          const outcome = await platform.call("import_pdf_paths", {
             paths: p.paths,
           });
           if (outcome.errors.length) setError(`Couldn't import ${outcome.errors.join("; ")}`);

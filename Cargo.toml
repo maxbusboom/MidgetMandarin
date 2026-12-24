@@ -1,0 +1,7 @@
+# The Rust side is two crates (docs/desktop-and-web.md):
+# - engine/: everything the app does, with no Tauri dependency;
+# - src-tauri/: the desktop shell around it.
+# A web server shell will join them later.
+[workspace]
+members = ["engine", "src-tauri"]
+resolver = "2"
